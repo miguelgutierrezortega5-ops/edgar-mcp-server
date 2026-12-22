@@ -1,0 +1,318 @@
+<title>Mesa de mercado</title>
+<!-- For a Claude session that opens this artifact. The owner's data is in its database (ArtifactData tool), not in this file:
+  data/users/me/cartera      the current portfolio, edited by the owner here: posiciones [{k symbol, n name, q units, c cost in MXN, g sector}], efectivo, act
+  data/users/me/operaciones  the changes registered here, newest first
+  data/users/me/cierres, cotiz, config, mesa, alertas, and buzon/pedidos/* with the questions left for a session
+  mercado/riesgo, pronosticos, historial, series, agenda, ideas
+apps/mesa/README.md in the edgar-mcp-server repository says how each one is computed, updated and answered. -->
+<meta name="claude:search" content="Aplicación de celular para seguir una cartera de inversión y el mercado en vivo. Muestra cuánto vale la cuenta en pesos, qué la movió hoy, probabilidades de los índices, el historial de aciertos, una mesa de análisis a la que se le hacen preguntas y un simulador de cambios. Se parece a un tablero bursátil o a la app de una casa de bolsa, sin operar. Bloques planos en negro, esmeralda y rosa.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;700;800&display=swap">
+<style>
+:root{--bg:#fff;--ink:#0b0d0c;--soft:#4d5652;--line:#dbe2de;--card:#f2f5f3;--block:#0b0d0c;--onblock:#fff;--blocksoft:#b9c4be;--blockline:#2c3531;
+--hero:#e8ecea;--up:#00a86b;--down:#ffd6e0;--gain:#00704a;--loss:#a8174a;--barg:#00a86b;--barl:#a8174a;
+--l3:#a8174a;--l2:#d0698f;--l1:#f0bfd0;--g1:#b5e6d0;--g2:#4fc496;--g3:#007f50;--focus:#0b0d0c;--tl3:#fff;--tl2:#0b0d0c;--tl1:#0b0d0c;--tg1:#0b0d0c;--tg2:#0b0d0c;--tg3:#fff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#04140d;--ink:#e9f7f0;--soft:#a2bbaf;--line:#1c3a2d;--card:#0a2319;--block:#0b2a1e;--onblock:#f2fff9;--blocksoft:#a2bbaf;--blockline:#1f4a37;
+--hero:#12332a;--up:#00a86b;--down:#f2aabc;--gain:#46dca5;--loss:#ff9ab8;--barg:#21b681;--barl:#c23a6c;
+--l3:#d4457b;--l2:#8d3157;--l1:#4f2239;--g1:#174534;--g2:#1c7d59;--g3:#21b681;--focus:#46dca5;--tl3:#0b0d0c;--tl2:#fff;--tl1:#fff;--tg1:#fff;--tg2:#fff;--tg3:#0b0d0c}}
+:root[data-theme="dark"]{--bg:#04140d;--ink:#e9f7f0;--soft:#a2bbaf;--line:#1c3a2d;--card:#0a2319;--block:#0b2a1e;--onblock:#f2fff9;--blocksoft:#a2bbaf;--blockline:#1f4a37;
+--hero:#12332a;--up:#00a86b;--down:#f2aabc;--gain:#46dca5;--loss:#ff9ab8;--barg:#21b681;--barl:#c23a6c;
+--l3:#d4457b;--l2:#8d3157;--l1:#4f2239;--g1:#174534;--g2:#1c7d59;--g3:#21b681;--focus:#46dca5;--tl3:#0b0d0c;--tl2:#fff;--tl1:#fff;--tg1:#fff;--tg2:#fff;--tg3:#0b0d0c}
+:root{color-scheme:light dark}:root[data-theme="light"]{color-scheme:light}:root[data-theme="dark"]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html{-webkit-text-size-adjust:100%;scroll-padding-top:16px}
+body{margin:0;background:var(--bg);color:var(--ink);font:400 16px/1.5 "Schibsted Grotesk",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+h1,h2,h3,h4,p,dl,dd,ul,ol,table{margin:0}
+h1{font-size:19px;font-weight:800;letter-spacing:-.02em;line-height:1.15}
+h2{font-size:24px;font-weight:800;letter-spacing:-.025em;line-height:1.12}
+h3{font-size:17px;font-weight:700;letter-spacing:-.01em;line-height:1.25}
+h4{font-size:15px;font-weight:700;line-height:1.3}
+a{color:inherit;text-underline-offset:2px}
+button,select,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;border-radius:4px}
+.band{padding-block:28px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1100px;margin-inline:auto}
+.block{background:var(--block);color:var(--onblock)}
+.block .soft{color:var(--blocksoft)}
+.soft{color:var(--soft)}
+.small{font-size:14px;line-height:1.45}
+.gain{color:var(--gain)}.loss{color:var(--loss)}
+.block .gain{color:#4fe0ab}.block .loss{color:#ff9ab8}
+b,strong{font-weight:700}
+.row{display:flex;gap:12px;align-items:baseline;justify-content:space-between}
+.stack-s>*+*{margin-top:8px}.stack>*+*{margin-top:16px}.stack-l>*+*{margin-top:28px}
+
+/* top */
+#top{background:var(--block);color:var(--onblock);margin-top:calc(-1*env(safe-area-inset-top,0px));padding-top:calc(env(safe-area-inset-top,0px) + 14px);padding-bottom:14px}
+#top .wrap{display:flex;gap:10px;align-items:center;justify-content:space-between}
+#top .row{flex:none} /* the buttons keep their size, the text wraps */
+#top p{font-size:13px;line-height:1.35;color:var(--blocksoft);margin-top:3px}
+#top p b{color:var(--onblock)}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#7d8a84;margin-inline-end:6px;vertical-align:0}
+.dot.on{background:#17d38d}
+.ico{flex:none;width:44px;height:44px;display:grid;place-items:center;background:transparent;border:0;border-radius:50%;color:inherit}
+.ico svg{width:23px;height:23px}
+.ico:active{background:rgb(255 255 255/.14)}
+svg.i{fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+@keyframes turn{to{transform:rotate(1turn)}}
+#act.busy svg{animation:turn 1s linear infinite}
+@media (prefers-reduced-motion:reduce){#act.busy svg{animation:none;opacity:.45}}
+
+/* hero */
+#hero{background:var(--hero);color:#0b0d0c;padding-block:24px 20px}
+#hero[data-d="up"]{background:var(--up)}#hero[data-d="down"]{background:var(--down)}
+#hero[data-d="none"]{color:var(--ink)}
+#hero .big{font-size:clamp(46px,14.5vw,76px);font-weight:800;letter-spacing:-.045em;line-height:1;margin-top:4px}
+#hero .chg{font-size:19px;font-weight:700;margin-top:10px;line-height:1.3}
+#hero .chg span{font-weight:500}
+#linea{margin-top:14px}
+#linea svg{display:block;width:100%;height:92px;touch-action:pan-y;overflow:visible}
+#lineaTxt{font-size:14px;min-height:21px}
+.trio{display:grid;grid-template-columns:repeat(3,auto);justify-content:space-between;gap:10px;margin-top:14px;padding-top:12px;border-top:2px solid currentColor}
+.trio dt{font-size:13px}.trio dd{font-size:17px;font-weight:700;letter-spacing:-.01em}
+
+/* lists */
+.list{list-style:none;padding:0}
+.list>li{border-top:1px solid var(--line);padding-block:12px}
+.list>li:last-child{border-bottom:1px solid var(--line)}
+.att{display:grid;grid-template-columns:26px minmax(0,1fr);gap:10px;align-items:start}
+.att svg{width:22px;height:22px;margin-top:1px}
+.att b{display:block;font-size:13px;line-height:1.2;margin-bottom:2px}
+.att.urgente{color:var(--loss)}.att.urgente span{color:var(--ink)}
+.mv{display:grid;grid-template-columns:92px minmax(0,1fr) 78px;gap:10px;align-items:center;width:100%;min-height:48px;padding:6px 0;background:none;border:0;border-top:1px solid var(--line);text-align:start}
+.mv .t{font-weight:700;line-height:1.15;font-size:15px}.mv .t small{display:block;font-weight:400;font-size:13px;color:var(--soft)}
+.mv .n{text-align:end;font-weight:700;font-size:15px}
+.track{position:relative;height:18px}
+.track::before{content:"";position:absolute;left:50%;top:-6px;bottom:-6px;width:1px;background:var(--soft);opacity:.55}
+.track i{position:absolute;top:0;bottom:0;border-radius:0 4px 4px 0;left:calc(50% + 1px);background:var(--barg);min-width:2px}
+.track i.neg{left:auto;right:calc(50% + 1px);border-radius:4px 0 0 4px;background:var(--barl)}
+
+/* tables */
+table{border-collapse:collapse;width:100%;font-size:15px;line-height:1.35}
+th{font-weight:500;font-size:13px;color:var(--soft);text-align:end;padding:0 0 8px 10px;vertical-align:bottom}
+td{border-top:1px solid var(--line);padding:10px 0 10px 10px;text-align:end;vertical-align:top}
+th:first-child,td:first-child{text-align:start;padding-inline-start:0}
+td small{display:block;font-size:13px;color:var(--soft);font-weight:400}
+.block th{color:var(--blocksoft)}.block td{border-color:var(--blockline)}.block td small{color:var(--blocksoft)}
+.scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+tr.tap{cursor:pointer}
+td button.link{background:none;border:0;padding:0;font-weight:700;text-align:start;min-height:28px}
+
+/* range */
+.range{position:relative;height:64px;margin-top:20px}
+.range .axis{position:absolute;left:0;right:0;top:20px;height:2px;background:var(--blockline)}
+.range i{position:absolute;top:9px;height:24px}
+.range i.l{background:#c23a6c;border-radius:4px 0 0 4px}.range i.g{background:#21b681;border-radius:0 4px 4px 0}
+.range u{position:absolute;top:3px;height:36px;width:3px;margin-left:-1.5px;background:#fff;border-radius:2px}
+.range em{position:absolute;top:43px;font-style:normal;font-size:13px;white-space:nowrap;transform:translateX(-50%)}
+.bigp{flex:none;font-size:58px;font-weight:800;letter-spacing:-.045em;line-height:1}
+
+/* strip */
+.strip{display:flex;gap:2px;height:38px;margin-top:12px}
+.strip i{display:grid;place-items:center;font-style:normal;font-size:13px;font-weight:700;min-width:3px;overflow:hidden}
+.strip i:first-child{border-radius:4px 0 0 4px}.strip i:last-child{border-radius:0 4px 4px 0}
+.keys{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin-top:10px;font-size:13px;line-height:1.25}
+.keys div{border-top:5px solid;padding-top:5px}
+.keys b{display:block;font-size:15px}
+.cl3{background:var(--l3);color:var(--tl3)}.cl2{background:var(--l2);color:var(--tl2)}.cl1{background:var(--l1);color:var(--tl1)}
+.cg1{background:var(--g1);color:var(--tg1)}.cg2{background:var(--g2);color:var(--tg2)}.cg3{background:var(--g3);color:var(--tg3)}
+.keys .kl3{border-color:var(--l3)}.keys .kl2{border-color:var(--l2)}.keys .kl1{border-color:var(--l1)}.keys .kg1{border-color:var(--g1)}.keys .kg2{border-color:var(--g2)}.keys .kg3{border-color:var(--g3)}
+.idx{padding-block:20px;border-top:1px solid var(--line)}
+.cal{display:grid;gap:14px;margin-top:14px}
+.cal .r{display:grid;grid-template-columns:76px minmax(0,1fr);gap:10px;align-items:center;font-size:14px}
+.cal .ax{position:relative;height:30px;border-bottom:1px solid var(--line)}
+.cal .ax::before{content:"";position:absolute;left:0;right:0;top:12px;height:6px;border-radius:3px;background:var(--card)}
+.cal .ax i,.cal .ax u{position:absolute;top:5px;width:20px;height:20px;margin-left:-10px;border-radius:50%}
+.cal .ax u{border:3px solid var(--ink);background:var(--bg)}
+.cal .ax i{background:var(--barg);border:2px solid var(--bg)}
+.key{display:inline-flex;align-items:center;gap:6px;margin-inline-end:16px;font-size:14px}
+.key u{width:14px;height:14px;border:3px solid var(--ink);border-radius:50%}.key i{width:14px;height:14px;border-radius:50%;background:var(--barg)}
+
+/* controls */
+.btn{min-height:48px;padding:10px 18px;border-radius:6px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;font-size:16px;line-height:1.2}
+.btn.alt{background:transparent;color:var(--ink)}
+.block .btn{border-color:#fff;background:#fff;color:#0b0d0c}.block .btn.alt{background:transparent;color:#fff}
+.btn:disabled{opacity:.45;cursor:default}
+.btns{display:flex;flex-wrap:wrap;gap:10px}
+.btn.wide{width:100%}
+.seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border:2px solid var(--ink);border-radius:6px;overflow:hidden}
+.seg button{min-height:46px;border:0;background:transparent;font-weight:700;font-size:15px;line-height:1.2;padding:4px 8px}
+.seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.seg button:focus-visible{outline-offset:-5px;outline-color:currentColor}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{min-height:44px;padding:8px 14px;border-radius:22px;border:1.5px solid var(--line);background:var(--card);font-size:15px;line-height:1.2;text-align:start}
+label,.lab{display:block;font-size:14px;font-weight:500;margin-bottom:6px}
+input:not([type=range]),select,textarea{width:100%;min-height:48px;padding:10px 12px;border:1.5px solid var(--soft);border-radius:6px;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.35}
+textarea{min-height:96px;resize:vertical}
+input[type=range]{width:100%;height:44px;accent-color:var(--barg)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.two.mid{align-items:center}.two.mid label{margin:0}
+.field+.field,.field+.two,.two+.field,form>p+.field{margin-top:14px}
+@media (max-width:480px){.two.tall{grid-template-columns:minmax(0,1fr)}}
+.note{background:var(--card);padding:14px;border-radius:6px;font-size:15px;line-height:1.45}
+.err{color:var(--loss);font-weight:500}
+details>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;gap:8px;font-weight:700;list-style:none}
+details>summary::-webkit-details-marker{display:none}
+details>summary::before{content:"";width:9px;height:9px;border-right:2.5px solid;border-bottom:2.5px solid;transform:rotate(-45deg);margin-inline:2px 4px;flex:none}
+details[open]>summary::before{transform:rotate(45deg)}
+.md>*+*{margin-top:10px}.md ul{padding-inline-start:20px}.md li+li{margin-top:5px}.md h4{margin-top:18px}
+.md table{font-size:14px}.md table.wide{min-width:560px}.md td,.md th{padding-inline-start:8px;overflow-wrap:normal}.md td:first-child,.md th:first-child{padding-inline-start:0}
+.tag{display:inline-block;font-size:13px;font-weight:500;line-height:1.2;padding:3px 7px;border-radius:4px;background:var(--card);color:var(--soft);white-space:nowrap}
+.block .tag{background:var(--blockline);color:var(--onblock)}
+.ans{border-top:1px solid var(--line);padding-block:16px}
+.bars{display:grid;gap:10px}
+.bars>div{display:grid;grid-template-columns:112px minmax(0,1fr) 46px;gap:10px;align-items:center;font-size:15px;line-height:1.2}
+.bars i{display:block;height:16px;background:var(--ink);border-radius:0 4px 4px 0;min-width:2px}
+.bars span:last-child{text-align:end;font-weight:700}
+.ba{display:grid;gap:18px;margin-top:18px}
+.ba .range{height:48px;margin-top:4px}
+.ba .range em{top:36px}
+
+/* tabs */
+nav{position:fixed;z-index:5;left:0;right:0;bottom:0;background:var(--bg);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
+nav button{display:grid;justify-items:center;align-content:center;gap:3px;min-height:60px;background:none;border:0;border-top:3px solid transparent;margin-top:-1px;padding:3px 0 5px;font-size:13px;line-height:1.1;color:var(--soft);letter-spacing:-.02em}
+nav svg{width:24px;height:24px}
+nav button[aria-current="page"]{color:var(--ink);font-weight:700;border-top-color:var(--ink)}
+nav button:focus-visible{outline-offset:-4px}
+main{padding-bottom:calc(76px + env(safe-area-inset-bottom,0px));min-height:70vh}
+
+/* sheet */
+dialog{border:0;padding:0;margin:auto auto 0;width:100%;max-width:640px;max-height:92vh;max-height:92dvh;background:var(--bg);color:var(--ink);border-radius:14px 14px 0 0;overflow:hidden}
+dialog::backdrop{background:rgb(0 0 0/.55)}
+dialog .in{max-height:92vh;max-height:92dvh;overflow-y:auto;overscroll-behavior:contain;padding:8px max(5vw,16px,env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) max(5vw,16px,env(safe-area-inset-left,0px))}
+dialog .hd{position:sticky;top:-8px;z-index:1;background:var(--bg);display:flex;align-items:center;justify-content:space-between;gap:8px;padding-block:8px}
+dialog .hd .ico{margin-inline-end:-10px}
+dialog .ico:active{background:var(--card)}
+#toast{position:fixed;z-index:20;left:max(16px,env(safe-area-inset-left,0px));right:max(16px,env(safe-area-inset-right,0px));bottom:calc(76px + env(safe-area-inset-bottom,0px));margin-inline:auto;max-width:520px;background:var(--ink);color:var(--bg);padding:14px 16px;border-radius:6px;font-weight:500;display:flex;gap:12px;align-items:center;justify-content:space-between}
+#toast button{background:none;border:0;font-weight:700;text-decoration:underline;min-height:32px;flex:none}
+.spark{height:120px}.spark svg{display:block;width:100%;height:120px;overflow:visible}
+
+@media (min-width:860px){
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:48px;align-items:start}
+#hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:8px 48px;align-items:end}
+#hero .trio{grid-column:1/-1}#linea{margin-top:0}#linea svg{height:130px}
+nav{justify-content:center;grid-template-columns:repeat(5,150px)}
+dialog{margin:auto;border-radius:14px}
+}
+</style>
+
+<header id="top" class="band"><div class="wrap">
+  <div><h1>Mesa de mercado</h1><p id="estado">Abriendo…</p></div>
+  <div class="row" style="gap:2px">
+    <button class="ico" id="ojo" type="button" data-do="ojo" aria-pressed="false" aria-label="Ocultar importes"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+    <button class="ico" id="act" type="button" data-do="act" aria-label="Actualizar precios"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20.5 5v6h-6"/></svg></button>
+  </div>
+</div></header>
+
+<main>
+<section id="t-hoy" aria-label="Hoy">
+  <div id="hero" class="band" data-d="none"><div class="wrap">
+    <div><p>Tu cuenta vale</p><p class="big" id="total">…</p><p class="chg" id="cambio">Buscando tus datos guardados</p></div>
+    <div><div id="linea" aria-hidden="true"></div><p id="lineaTxt"></p></div>
+    <dl class="trio"><div><dt>Invertido</dt><dd id="inv">–</dd></div><div><dt>Efectivo</dt><dd id="efe">–</dd></div><div><dt>Dólar</dt><dd id="usd">–</dd></div></dl>
+  </div></div>
+  <div id="conecta" class="band block" hidden></div>
+  <div class="band"><div class="wrap grid2 stack-l">
+    <div class="stack-s"><h2>Atención</h2><div id="atencion"><p class="soft">Reviso tus límites en cuanto lleguen los precios.</p></div></div>
+    <div class="stack-s"><h2 id="movioT">Qué movió tu cuenta hoy</h2><div id="movio"></div></div>
+  </div></div>
+  <div class="band block"><div class="wrap stack-s" id="mes"><h2>El próximo mes</h2><p class="soft">Calculando con 18 años de historia…</p></div></div>
+  <div class="band"><div class="wrap grid2 stack-l">
+    <div class="stack-s"><h2>El mercado</h2><div id="mercado"></div></div>
+    <div class="stack-l"><div class="stack-s"><h2>Último aviso</h2><div id="aviso"></div></div><div class="stack-s"><h2>Fechas que vienen</h2><div id="agenda"></div></div></div>
+  </div></div>
+</section>
+
+<section id="t-pronostico" aria-label="Pronósticos" hidden>
+  <div class="band"><div class="wrap stack">
+    <h2>Qué tan probable es</h2>
+    <div class="seg" id="segH" role="group" aria-label="Plazo"></div>
+    <div id="indices"><p class="soft">Esperando los pronósticos guardados.</p></div>
+  </div></div>
+  <div class="band block"><div class="wrap stack-s" id="escenarios"><h2>Tu cuenta en cada escenario</h2></div></div>
+  <div class="band"><div class="wrap grid2 stack-l">
+    <div class="stack-l"><div class="stack-s" id="record"><h2>Qué tan buenos han sido</h2></div><div class="stack-s" id="prueba"></div></div>
+    <div class="stack-s" id="lista"><h2>Pronósticos registrados</h2></div>
+  </div></div>
+</section>
+
+<section id="t-mesa" aria-label="Mesa de análisis" hidden>
+  <div class="band"><div class="wrap stack">
+    <h2>Pregunta a la mesa</h2>
+    <form id="pregunta" class="stack-s">
+      <label for="q">Tu pregunta</label>
+      <textarea id="q" maxlength="1200" placeholder="¿Qué le pasa a mi cuenta si los chips caen 10%?"></textarea>
+      <div class="btns"><button class="btn" id="qRapida" type="submit" value="rapida">Respuesta rápida</button><button class="btn alt" id="qCompleta" type="submit" value="completa">Análisis completo</button></div>
+      <p class="small soft">La rápida responde aquí en un minuto con tus números. El análisis completo lo hace la sesión de Claude con noticias, opciones y reportes; la respuesta aparece aquí y te llega un aviso.</p>
+    </form>
+    <div class="chips" id="ejemplos"></div>
+    <div id="respuestas"></div>
+  </div></div>
+  <div class="band block"><div class="wrap stack" id="junta"><h2>Última junta de la mesa</h2><p class="soft">Todavía no hay una junta guardada.</p></div></div>
+  <div class="band"><div class="wrap stack-l">
+    <div id="evidencia" class="stack"></div>
+    <div id="ideas" class="stack-s"></div>
+    <div class="stack-s"><h2>Cómo trabaja la mesa</h2>
+      <p>Son seis funciones que hace Claude, no seis personas. Cada una revisa a la anterior.</p>
+      <ol class="small" style="padding-inline-start:20px;display:grid;gap:8px">
+        <li><b>Primero los números.</b> Cada opinión lleva probabilidad, tamaño y fecha.</li>
+        <li><b>Las dos colas.</b> El peor y el mejor caso van siempre juntos, en pesos.</li>
+        <li><b>Misma vara para todas.</b> Ninguna acción recibe más ganancia esperada por haber subido.</li>
+        <li><b>El crítico busca el error</b> en cada conclusión antes de publicarla.</li>
+        <li><b>Todo se registra y se califica.</b> Un pronóstico fallado se queda a la vista.</li>
+        <li><b>Los precios objetivo de analistas</b> se leen como opinión del grupo, no como resultado esperado.</li>
+      </ol></div>
+  </div></div>
+</section>
+
+<section id="t-simular" aria-label="Simular" hidden>
+  <div class="band"><div class="wrap stack">
+    <h2>Prueba antes de mover</h2>
+    <p class="soft">Aquí nada se compra ni se vende. Ves qué le pasaría a tu cuenta.</p>
+    <div class="seg" id="segS" role="group" aria-label="Plazo de la simulación"></div>
+    <div><p class="lab">Pruebas listas</p><div class="chips" id="presets"></div></div>
+    <form id="mover" class="note">
+      <div class="two tall"><div><label for="mvDe">Sale de</label><select id="mvDe"></select></div><div><label for="mvA">Entra a</label><select id="mvA"></select></div></div>
+      <div class="field"><label for="mvM">Cuánto (MXN)</label><input id="mvM" inputmode="decimal" autocomplete="off"><input id="mvR" type="range" min="0" max="100" value="50" aria-label="Porcentaje de lo disponible"><p class="small soft" id="mvDisp"></p></div>
+      <div class="field"><button class="btn wide" type="submit">Agregar movimiento</button></div>
+    </form>
+    <div id="movs"></div>
+  </div></div>
+  <div class="band block"><div class="wrap stack" id="resultado"></div></div>
+  <div class="band"><div class="wrap stack-s" id="antes"></div></div>
+</section>
+
+<section id="t-cartera" aria-label="Cartera" hidden>
+  <div class="band"><div class="wrap stack">
+    <h2>Tus posiciones</h2>
+    <div id="vigencia"></div>
+    <div id="posiciones"></div>
+    <div class="btns"><button class="btn" type="button" data-do="compra">Registrar compra</button><button class="btn alt" type="button" data-do="venta">Registrar venta</button><button class="btn alt" type="button" data-do="efectivo">Efectivo</button></div>
+    <p class="small soft">GBM no ofrece una conexión para aplicaciones externas. Registra aquí cada movimiento, o manda la captura al chat y la sesión la actualiza.</p>
+  </div></div>
+  <div class="band block"><div class="wrap stack" id="concilia"></div></div>
+  <div class="band"><div class="wrap grid2 stack-l">
+    <div class="stack-s"><h2>En qué está tu dinero</h2><div id="grupos" class="bars"></div></div>
+    <div class="stack-s"><h2>Tus límites de aviso</h2><div id="limites"></div></div>
+  </div></div>
+  <div class="band" style="background:var(--card)"><div class="wrap grid2 stack-l">
+    <div class="stack-s"><h2>De dónde sale cada dato</h2><div id="fuentes"></div></div>
+    <div class="stack-s"><h2>Cambios registrados</h2><div id="cambios"></div>
+      <h3 style="margin-top:24px">Privacidad</h3><p class="small">Tu cartera se guarda en tu espacio privado de esta aplicación, que solo tu cuenta puede leer. La hoja de precios contiene símbolos públicos, sin cantidades. La aplicación no guarda claves ni puede operar en GBM.</p></div>
+  </div></div>
+</section>
+</main>
+
+<nav aria-label="Secciones">
+  <button type="button" data-do="tab" data-tab="hoy"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h4l2.5-7 4.5 13 2.6-6H21"/></svg>Hoy</button>
+  <button type="button" data-do="tab" data-tab="pronostico"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19c4.5 0 5-13 9-13s4.500 13 9 13"/><path d="M12 6v13"/></svg>Pronóstico</button>
+  <button type="button" data-do="tab" data-tab="mesa"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11h-9l-4.500 4v-4H4z"/><path d="M8 9.500h8M8 12.500h5"/></svg>Mesa</button>
+  <button type="button" data-do="tab" data-tab="simular"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></svg>Simular</button>
+  <button type="button" data-do="tab" data-tab="cartera"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.500 8h17v11h-17z"/><path d="M9 8V5h6v3M3.500 12.500h17"/></svg>Cartera</button>
+</nav>
+<dialog id="hoja" aria-labelledby="hojaT"><div class="in" id="hojaIn"></div></dialog>
+<div id="toast" role="status" hidden></div>
+<script src="engine.js"></script>
+<script src="app.js"></script>

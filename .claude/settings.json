@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash",
+      "Read",
+      "Edit",
+      "Write",
+      "Glob",
+      "Grep",
+      "WebSearch",
+      "WebFetch",
+      "Skill",
+      "Monitor",
+      "PushNotification",
+      "TaskCreate",
+      "TaskUpdate",
+      "mcp__Fiscal_ai",
+      "mcp__Alpha_Vantage_MCP_Server",
+      "mcp__TipRanks_Financial_Data",
+      "mcp__Eodh",
+      "mcp__FMP",
+      "mcp__Claude_Code_Remote"
+    ]
+  }
+}

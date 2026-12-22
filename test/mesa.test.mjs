@@ -1,0 +1,202 @@
+// Calculations of the Mesa app (apps/mesa/engine.js). Example data only: no real portfolio belongs in this repository.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { test } from "node:test";
+
+await import("../apps/mesa/engine.js");
+const M = globalThis.Mesa;
+M.zone = M.PT;
+const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not within ${tol} of ${b}`);
+const at = (s) => Date.parse(s);
+
+test("market clock: open, closed, weekend, holiday, early close and daylight saving", () => {
+  const open = M.market(at("2026-12-22T19:00:00Z"));
+  assert.deepEqual([open.phase, open.day, open.prev, open.isToday], ["abierto", "2026-12-22", "2026-12-21", true]);
+  assert.equal(M.clock(open.closes).replace("\u00a0", " "), "1:00 PM");
+  assert.equal(M.market(at("2026-12-22T14:00:00Z")).phase, "antes");
+  assert.equal(M.market(at("2026-12-22T14:00:00Z")).day, "2026-12-21");
+  const eve = M.market(at("2026-12-24T18:30:00Z")); // 13:30 in New York, after the early close
+  assert.deepEqual([eve.phase, eve.early, eve.nextDay], ["despues", true, "2026-12-28"]);
+  assert.deepEqual([M.market(at("2026-12-25T17:00:00Z")).phase, M.market(at("2026-12-26T17:00:00Z")).day], ["cerrado", "2026-12-24"]);
+  assert.equal(new Date(M.market(at("2027-07-14T12:00:00Z")).nextOpen).toISOString(), "2027-07-14T13:30:00.000Z"); // summer time
+  assert.equal(M.shift("2026-12-24", 1), "2026-12-28");
+  const candle = M.market(at("2027-02-01T16:00:00Z")), eve2 = M.market(at("2027-01-29T22:00:00Z")); // Mexico rests, New York opens
+  assert.deepEqual([candle.open, candle.mxOff, eve2.mxOff, eve2.mxOffNext, open.mxOff, open.mxOffNext], [true, true, false, true, false, false]);
+  assert.equal(M.shift("2026-12-22", 20), "2027-01-22");
+  assert.equal(M.sessionsBetween("2026-12-22", "2027-01-22"), 20);
+});
+
+const SHEET = `clave,fuente,precio,previo,hora,retraso,sic,sic_hora
+MSFT,NASDAQ:MSFT,457.46,458.76,2026-12-22 14:27:11,0,9154.99,2026-12-22 12:53:47
+XLP,NYSEARCA:XLP,"1,087.75",87.26,2026-12-22 14:27:58,0,#N/A,#N/A
+NAFTRACISHRS.MX,BMV:NAFTRACISHRS,70.69,69.59,2026-12-22 13:00:55,20,,
+^VIX,INDEXCBOE:VIX,17.33,17,2026-12-22 13:13:01,54000,,
+^TNX,INDEXCBOE:TNX,50.05,50.1,2026-12-22 13:12:14,54000,,
+005930.KS,KRX:005930,178900,185600,2026-12-22 15:30:09,20,,
+SPY,NYSEARCA:SPY,#N/A,731.48,#N/A,#N/A,14529.92,2026-12-22 13:05:40
+MXN=X,CURRENCY:USDMXN,19.95258,19.94455,2026-12-22 11:29:10,0,,`;
+
+test("price sheet: time zone of each exchange, delays, missing prices and quoted numbers", () => {
+  const { quotes: q, bad } = M.readSheet(SHEET), utc = (k) => new Date(q[k].t).toISOString();
+  assert.equal(utc("MSFT"), "2026-12-22T19:27:11.000Z");
+  assert.equal(utc("NAFTRACISHRS.MX"), "2026-12-22T19:00:55.000Z");
+  assert.equal(utc("^VIX"), "2026-12-22T19:13:01.000Z");
+  assert.equal(utc("005930.KS"), "2026-12-22T06:30:09.000Z");
+  assert.equal(utc("MXN=X"), "2026-12-22T19:29:10.000Z");
+  assert.deepEqual([q["^VIX"].lag, q["NAFTRACISHRS.MX"].lag, q.MSFT.lag], [15, 20, 0]);
+  near(q["^TNX"].p, 5.005);
+  assert.equal(q.XLP.p, 1087.75);
+  assert.deepEqual([q.MSFT.sic, q.XLP.sic], [9154.99, null]);
+  assert.deepEqual(bad, ["SPY"]);
+  assert.deepEqual([q.SPY.p, q.SPY.sic], [null, 14529.92]);
+  assert.throws(() => M.readSheet("<html>error</html>"));
+  const saved = M.readSaved({ t: "2026-12-22T18:00:00Z", q: { SPY: [727, 731, 1797966000], MSFT: [1, 1, 1] } }), all = M.merge(q, saved);
+  assert.deepEqual([all.SPY.p, all.SPY.src, all.SPY.sic, all.MSFT.p], [727, "sesión", 14529.92, 457.46]);
+  // a sheet that stopped refreshing must not hide a later saved price
+  assert.equal(M.merge(q, { MSFT: { ...q.MSFT, p: 460, t: q.MSFT.t + 36e5, src: "sesión" } }).MSFT.p, 460);
+  assert.equal(M.merge(q, { MSFT: { ...q.MSFT, p: 460, t: q.MSFT.t + 60e3, src: "sesión" } }).MSFT.p, 457.46);
+  near(M.readSheet("clave,fuente,precio,previo,hora,retraso,sic,sic_hora\n^TNX,INDEXCBOE:TNX,5.005,5.01,,0,,").quotes["^TNX"].p, 5.005);
+});
+
+const T = at("2026-12-22T19:00:00Z"), DAY = "2026-12-22";
+const QUOTES = { MSFT: { p: 102, prev: 100, t: T, zone: M.NY }, XLP: { p: 50, prev: 40, t: T, zone: M.NY }, "NAFTRACISHRS.MX": { p: 70, prev: 69, t: T, zone: M.MX }, "MXN=X": { p: 20, prev: 19.9 } };
+
+test("account: price effect, dollar effect and trades made the same day", () => {
+  const pf = { posiciones: [{ k: "MSFT", n: "Microsoft", q: 10, c: 19000, g: "Tecnología" }, { k: "NAFTRACISHRS.MX", n: "NAFTRAC", q: 5, c: 300, g: "México" }], efectivo: 1000 };
+  const v = M.value(pf, QUOTES, 19, DAY);
+  assert.equal(v.total, 10 * 102 * 20 + 5 * 70 + 1000);
+  near(v.dFx, 10 * 100 * (20 - 19)); near(v.dPrice, 10 * 2 * 20 + 5); near(v.d, 10 * (102 * 20 - 100 * 19) + 5);
+  near(v.rows[0].gain, 10 * 102 * 20 - 19000);
+  // four of the ten shares were bought today at 101 dollars
+  near(M.value(pf, QUOTES, 19, DAY, [{ tipo: "compra", k: "MSFT", q: 4, mxn: 4 * 101 * 20 }]).rows[0].d, 6 * (102 * 20 - 100 * 19) + 4 * 20);
+  // a position sold out today still counts
+  const sold = M.value({ posiciones: [], efectivo: 1000 }, QUOTES, 19, DAY, [{ tipo: "venta", k: "XLP", n: "Consumo", q: 5, mxn: 5 * 45 * 20 }]);
+  near(sold.d, 5 * (45 * 20 - 40 * 19)); assert.equal(sold.closed[0].k, "XLP");
+  // a price from an earlier session brings no change of its own, only the dollar's
+  const old = M.value(pf, { ...QUOTES, MSFT: { ...QUOTES.MSFT, t: T - M.DAY } }, 19, DAY);
+  near(old.rows[0].d, 10 * 102 * (20 - 19));
+  // no price: the cost stands in, and it says so
+  const none = M.value({ posiciones: [{ k: "META", q: 1, c: 12000 }], efectivo: 0 }, QUOTES, 19, DAY);
+  assert.deepEqual([none.total, none.missing, none.rows[0].estimated], [12000, ["META"], true]);
+});
+
+test("alarms: splits and an account that does not match the previous close", () => {
+  const pf = { posiciones: [{ k: "MSFT", n: "Microsoft", q: 10, c: 19000, g: "Tecnología" }], efectivo: 1000 }, fx = 19, prior = { d: "2026-12-21", total: 10 * 100 * fx + 1000 };
+  const v = M.value(pf, QUOTES, fx, DAY);
+  near(M.mismatch(v, prior), 0);
+  // the same units bought today do not break the match, a deposit makes it impossible to tell
+  const more = { ...pf, posiciones: [{ ...pf.posiciones[0], q: 14 }], efectivo: 1000 - 80 };
+  near(M.mismatch(M.value(more, QUOTES, fx, DAY, [{ tipo: "compra", k: "MSFT", q: 4, mxn: 80 }]), prior, [{ t: "2026-12-22T18:00:00Z", op: { f: DAY } }]), 0);
+  assert.equal(M.mismatch(v, prior, [{ t: "2026-12-22T18:00:00Z", tipo: "efectivo" }]), null);
+  assert.equal(M.mismatch(v, prior, [{ t: "2026-12-22T18:00:00Z", op: { f: "2026-12-18" } }]), null, "a trade registered late");
+  // 10-for-1 split: price and previous close fall together, the registered units do not
+  const split = { ...QUOTES, MSFT: { p: 10.2, prev: 10, t: T, zone: M.NY } }, w = M.value(pf, split, fx, DAY), saved = { MSFT: { p: 100, prev: 99, t: T - M.DAY } };
+  assert.match(M.doubt("MSFT", split.MSFT, {}, saved), /puede ser un split/);
+  assert.equal(M.doubt("MSFT", QUOTES.MSFT, {}, saved), null);
+  const said = M.attention({ val: w, quotes: split, limits: {}, agenda: null, now: T, mk: M.market(T), check: {}, saved, gap: M.mismatch(w, prior) }).map((a) => a.txt);
+  assert.ok(said.some((x) => x.includes("no cuadra con el cierre anterior: faltan $17,100")) && said.some((x) => x.includes("puede ser un split")));
+});
+
+test("typed amounts, with a decimal point or a decimal comma", () => {
+  for (const [s, v] of [["5,800.50", 5800.5], ["$5800.5", 5800.5], ["5800,50", 5800.5], ["5.800,50", 5800.5], ["5,800", 5800], ["1,234,567", 1234567], ["1,5", 1.5], ["0,125", 0.125], [" 75 404.76 MXN", 75404.76], ["3", 3], ["3.", 3], [".5", 0.5], ["0", 0]]) assert.equal(M.typed(s), v, s);
+  for (const s of ["", "   ", "abc", "-5", "5,800,50", "12,34,567", "1.2.3", "5..2", null, undefined]) assert.equal(M.typed(s), null, String(s));
+});
+
+test("registering purchases and sales: average cost, cash and errors", () => {
+  const pf = { posiciones: [{ k: "MSFT", n: "Microsoft", q: 2, c: 100, g: "Tecnología" }], efectivo: 500 };
+  const a = M.trade(pf, { tipo: "compra", k: "MSFT", q: 1, mxn: 80 });
+  assert.deepEqual([a.posiciones[0].q, a.posiciones[0].c, a.efectivo, pf.efectivo], [3, 180, 420, 500]);
+  const b = M.trade(a, { tipo: "venta", k: "MSFT", q: 1, mxn: 70 });
+  assert.deepEqual([b.posiciones[0].q, b.posiciones[0].c, b.efectivo], [2, 120, 490]);
+  assert.equal(M.trade(b, { tipo: "venta", k: "MSFT", q: 2, mxn: 100 }).posiciones.length, 0);
+  assert.equal(M.trade(pf, { tipo: "compra", k: "SPY", n: "S&P 500", g: "Bolsa amplia", q: 1, mxn: 10 }).posiciones[1].n, "S&P 500");
+  assert.throws(() => M.trade(pf, { tipo: "venta", k: "MSFT", q: 3, mxn: 100 }), /títulos/);
+  assert.throws(() => M.trade(pf, { tipo: "compra", k: "SPY", q: 1, mxn: 501 }), /efectivo/);
+  assert.throws(() => M.trade(pf, { tipo: "compra", k: "SPY", q: 0, mxn: 10 }), /cero/);
+});
+
+/** Synthetic history: `n` windows, one row of z-scores per symbol. */
+function history(rows) {
+  const n = Object.values(rows)[0].length, all = new Int16Array(Object.values(rows).flat().map((x) => Math.round(x * 1000)));
+  return { simbolos: Object.keys(rows), n, escala: 1000, indep: 10, b64: Buffer.from(all.buffer).toString("base64") };
+}
+const RISK = { cetes: 6.21, prima: 4.5, tipo: { SPY: "acc", GLD: "no", "^SOX": "idx" }, h: { 20: { vence: "2027-01-22", sig: { SPY: 0.05, GLD: 0.03, "^SOX": 0.1 } } } };
+const wave = Array.from({ length: 200 }, (_, i) => ((i % 41) - 20) / 10);
+
+test("simulator: expected return, quantiles, costs and comparison", () => {
+  const sim = new M.Sim(history({ SPY: wave, GLD: wave.map((x) => -x), "^SOX": wave }), RISK, 20);
+  near(M.mean(sim.returns("SPY")), ((0.0621 + 0.045) * 20) / 252, 1e-12); // every stock gets Cetes + the premium
+  near(M.mean(sim.returns("GLD")), (0.0621 * 20) / 252, 1e-12);
+  near(M.mean(sim.returns("SPY", true)), 0, 1e-12);
+  near(sim.cash(), (0.0621 * 31) / 360, 1e-12);
+  const only = sim.stats(sim.run({}, 1000));
+  assert.deepEqual([only.loss, only.median === only.p5, only.p95 === only.p5], [0, true, true]);
+  const s = sim.stats(sim.run({ SPY: 1000 }, 0)), x = Array.from(sim.returns("SPY")).sort((a, b) => a - b).map((r) => 1000 * r);
+  near(s.p5, x[9] + (x[10] - x[9]) * (0.05 * 199 - 9), 1e-9);
+  near(s.worst, M.mean(x.slice(0, 10)), 1e-9); near(s.best, M.mean(x.slice(-10)), 1e-9);
+  near(s.loss, x.filter((v) => v < 0).length / 200);
+  const val = { rows: [{ k: "SPY", v: 1000, c: 800 }], cash: 500 };
+  const plan = M.applyMoves(val, [{ de: "SPY", a: "GLD", m: 400 }, { de: "EF", a: "SPY", m: 9999 }]);
+  const net = 400 * (1 - M.FEE), fees = 400 * M.FEE + net * M.FEE + 500 * M.FEE;
+  near(plan.cost, fees); near(plan.gain, 400 - 320); near(plan.tax, 8); near(plan.cash, 0);
+  near(plan.amounts.SPY, 600 + 500 * (1 - M.FEE)); near(plan.amounts.GLD, net * (1 - M.FEE));
+  assert.equal(plan.applied[1].m, 500); // never more than what is there
+  const c = M.compareMoves(sim, val, [{ de: "SPY", a: "EF", m: 1000 }]);
+  assert.equal(c.after.p5, c.after.p95); near(c.after.median, (1500 - 1000 * M.FEE) * sim.cash() - 1000 * M.FEE, 1e-9);
+  assert.deepEqual(M.compareMoves(sim, val, [{ de: "EF", a: "META", m: 100 }]).unknown, ["META"]);
+  const bands = sim.scenarios({ SPY: 1000 }, 0, "^SOX", [[null, -0.1], [-0.1, 0], [0, 0.1], [0.1, null]]);
+  near(bands.reduce((a, b) => a + b.p, 0), 1);
+  assert.ok(bands[0].mean < bands[1].mean && bands[2].mean < bands[3].mean);
+});
+
+test("alerts: limits, levels, second source and dates", () => {
+  const now = T, mk = M.market(now), pf = { posiciones: [{ k: "XLP", n: "Consumo", q: 1, c: 700, g: "Consumo" }], efectivo: 0 };
+  const quotes = { ...QUOTES, "^SOX": { p: 9500, prev: 10000, t: T, zone: M.NY }, "^VIX": { p: 26, prev: 20, t: T }, "^VIX3M": { p: 25, prev: 21, t: T } };
+  const val = M.value(pf, quotes, 19.9, DAY), agenda = { items: [{ t: "2026-12-23T13:30:00Z", n: "Dato de EE. UU." }, { f: "2027-01-20", n: "Lejano" }] };
+  const run = (limits, check) => M.attention({ val, quotes, limits, agenda, now, mk, check }).map((a) => `${a.lvl}: ${a.txt.replace(/[\u2060\u00a0]/g, "")}`);
+  const all = run({ niveles: [{ k: "^SOX", n: "Chips", v: 9600, dir: "abajo" }, { k: "^SOX", n: "Chips", v: 10002, dir: "arriba" }] }, {});
+  assert.ok(all.some((x) => x.startsWith("urgente: Tu cuenta se movió +25")));
+  assert.ok(all.some((x) => x.includes("índice de chips se movió −5.0% hoy")));
+  assert.ok(all.some((x) => x.includes("VIX, que mide el miedo, está en 26.0")) && all.some((x) => x.includes("supera al de 3 meses (1.04)")));
+  assert.equal(all.filter((x) => x.includes("cruzó")).length, 1);
+  assert.ok(all.at(-1).endsWith("Dato de EE. UU.") && !all.some((x) => x.includes("Lejano")));
+  assert.ok(run({}, { XLP: { p: 52, t: T } }).some((x) => x.startsWith("dato: Consumo: la segunda fuente")));
+  assert.equal(M.doubt("XLP", { p: 50, prev: 30, t: T }, {}), "cambio mayor a 30% sin confirmar");
+  assert.equal(M.doubt("MXN=X", { p: 199.5, prev: 19.9, t: T }, {}), "tipo de cambio fuera de rango");
+});
+
+test("pending forecasts: where each one stands", () => {
+  const f = { k: "MSFT", b: 100, op: "le", th: -0.05 };
+  assert.deepEqual([M.standing(f, QUOTES).hit, M.standing({ ...f, op: "ge", th: 0.02 }, QUOTES).hit], [false, true]);
+  assert.equal(M.standing({ k: "MSFT", b: 100, lo: 0, hi: 0.01 }, QUOTES).hit, false);
+  assert.equal(M.standing({ k: "NADA", b: 1, op: "le", th: 0 }, QUOTES), null);
+});
+
+test("index odds: whole numbers that add up to 100 and to the chance of ending lower", () => {
+  const p = (a) => Object.fromEntries(["-10", "-5", "0", "5", "10"].map((k, i) => [k, { p: a[i] }]));
+  for (const a of [[0.094, 0.186, 0.328, 0.49, 0.24], [0.194, 0.31, 0.424, 0.406, 0.284], [0.058, 0.17, 0.386, 0.28, 0.05], [0, 0, 0, 0.2, 0.1], [0.4, 0.6, 0.9, 0.05, 0.05]]) {
+    const w = M.bands(p(a));
+    assert.equal(w.reduce((x, y) => x + y, 0), 100);
+    assert.equal(w[0] + w[1] + w[2], Math.round(a[2] * 100));
+    assert.ok(w.every((x) => Number.isInteger(x) && x >= 0));
+  }
+  assert.deepEqual(M.share([1, 1, 1], 100), [34, 33, 33]);
+});
+
+test("numbers and dates in Spanish", () => {
+  const t = (s) => s.replace(/\u2060/g, "").replace(/\u00a0/g, " "), now = T;
+  assert.deepEqual([t(M.money(-1234.4)), t(M.money(1234.6, true)), t(M.money(-0.3, true)), M.money(NaN)], ["−$1,234", "+$1,235", "$0", "–"]);
+  assert.deepEqual([t(M.pct(-0.0123)), t(M.pct(0.0041, 2)), t(M.pct(0.00001))], ["−1.2%", "+0.41%", "0.0%"]);
+  assert.deepEqual([M.prob(0.004), M.prob(0.995), M.prob(0.42), M.outOf(0.42), M.outOf(0.03)], ["menos de 1%", "más de 99%", "42%", "4 de cada 10", "3 de cada 100"]);
+  assert.deepEqual(["2026-12-23T13:30:00Z", "2026-12-22T13:30:00Z", "2026-12-21T13:30:00Z"].map((x) => t(M.when({ t: x }, now))), ["Mañana 5:30 AM", "Hoy 5:30 AM", "Ayer 5:30 AM"]);
+  assert.equal(M.when({ f: "2027-01-26" }, now), "Martes 26 ene");
+});
+
+test("symbol list: every entry is usable by the sheet, the simulator and the page", () => {
+  const u = JSON.parse(fs.readFileSync(new URL("../apps/mesa/universo.json", import.meta.url), "utf8")).simbolos;
+  assert.ok(Object.keys(u).length >= 60);
+  for (const [k, s] of Object.entries(u)) {
+    assert.ok(s.n && /^[A-Z]+:/.test(s.g), k);
+    if (!["idx", "vol", "tasa", "ref", "fx"].includes(s.t)) assert.ok(s.gr, `${k} needs a sector`);
+  }
+});

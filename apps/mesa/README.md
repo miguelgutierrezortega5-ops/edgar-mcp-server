@@ -1,0 +1,100 @@
+# Mesa de mercado
+
+A phone app for one investor: what the account is worth now, what moved it, how likely each outcome is, a simulator for
+changes and a desk of analysts that answers questions. It is a private claude.ai artifact (HTML, no server). It cannot
+trade: GBM offers no public API, so holdings are typed in the app or sent to the chat as a screenshot.
+
+**Nothing private belongs in this folder.** The portfolio, the artifact's link, the price sheet's id and the scheduled
+task ids live in the app's own database. To find the app from any session, list the artifacts and look for
+"Mesa de mercado".
+
+| File | What it is |
+| --- | --- |
+| `index.html`, `app.js` | The page: five tabs (Hoy, Pronóstico, Mesa, Simular, Cartera), live prices, forms |
+| `engine.js` | Every calculation: market clock, price sheet, account, simulator, alerts, Spanish formats. Tested by `test/mesa.test.mjs` |
+| `universo.json` | Symbols the app knows: Google ticker, Mexican (SIC) ticker, sector, proxies for short histories |
+| `hoja.py` | Writes the CSV that becomes the live price sheet (GOOGLEFINANCE formulas) in Google Drive |
+| `sync.py` | Computes risk, index odds, track record, series and closes; run by the analysis session |
+| `resumen.mjs` | Prints the account, risk, scenarios and alerts from the same documents and engine as the page |
+
+## Where the numbers come from
+
+- **Live prices:** a Google Sheet with public tickers, read through the viewer's Google Drive connector every minute
+  while the market is open. US prices have no delay, Mexico 20 minutes, Cboe indices about 15.
+- **Second source:** FMP's free plan, for the few symbols it covers and the dollar, every 15 minutes at most.
+- **Fallback:** the prices saved by the last session (`cotiz`). Every screen says which one it is using and its hour.
+- **Day's change:** units held since the previous close × (price × dollar now − previous close × dollar at that close),
+  plus what was bought or sold today at the price paid. The dollar at the close comes from `cierres`.
+- **Simulator:** 20 or 125-session windows since 2008 on common dates, in pesos, rescaled to today's volatility (half
+  history, half options). All stocks get the same expected return. `engine.js` reproduces `sync.py` to the peso.
+- **Backtest:** with today's holdings, `sync.py` repeats the simulator on one date every 20 (and 125) sessions since 2011, with
+  only the windows finished by then, and counts how often the result fell outside its 5–95% range. The app shows it next
+  to the forecasts. Today's holdings are known winners, so it also reports the count without that extra gain.
+- **Index odds:** 55% rescaled history since 1998, 20% the same without its drift, 25% option prices. `sync.py` also computes
+  them, without options, at every past date since 2002 and compares them with what happened (`prueba`).
+- **Alarms on the data itself:** a price that the second source contradicts, a move above 30% without confirmation, a price
+  that no longer matches the last session's (a split) and an account that does not match the previous close by more than 1%.
+
+## Database
+
+Rules: the root is readable and writable by the owner only; `data/users/<owner>` is private. From a session use the
+`ArtifactData` tool, collection `data/users/me`. Read a document before writing it and pass `if_version`.
+
+| Document | Written by | Content |
+| --- | --- | --- |
+| `mercado/riesgo`, `pronosticos`, `historial`, `series` | `sync.py` | Volatilities and drifts (and `prueba`, the backtest of the current holdings), index odds, forecast log and score, one year of closes |
+| `mercado/agenda` | session | `items: [{t: ISO instant or f: date, n, nota?, k?: symbol(s), conf?: false}]` |
+| `mercado/ideas` | session | Cheap-stock filter: `titulo, nota, vence, filas[]` |
+| `data/users/me/cartera` | **the person, in the app** | `posiciones: [{k, n, q, c, g}], efectivo, tasa, act, desde`. A session changes it only when the person sends a newer portfolio in the chat |
+| `data/users/me/operaciones` | app | Change log, newest first; `antes` is the portfolio before each change |
+| `data/users/me/cierres` | `sync.py` | Account value and dollar at each US close. Saved days are never recalculated |
+| `data/users/me/cotiz` | `sync.py` | Last prices seen by a session |
+| `data/users/me/mesa` | session | Last meeting: `titulo, correccion?, resumen, roles[{r, dice, puntos[{e, x}]}], baja[], sube[], invalida[]` |
+| `data/users/me/alertas` | session | `items: [{t, titulo, txt, urgente}]`, newest first, 14 at most |
+| `data/users/me/config` | session and app | `hoja` (sheet id), `despertador` (task the app fires), `fmp`, `umbrales` (alert limits, edited in the app) |
+| `data/users/me/buzon/pedidos/*` | app, answered by the session | `{t, tipo, estado, q}`; the session adds `r` (Markdown), `tr`, `estado: "listo"` |
+
+## Updating it from a session
+
+```bash
+D=<a directory outside the repository>
+# 1. save cartera, operaciones and cierres from the database into $D (ArtifactData get, out_dir)
+python3 apps/mesa/sync.py --salida $D/sal --cartera $D/cartera.json --operaciones $D/operaciones.json --cierres $D/cierres.json
+node apps/mesa/resumen.mjs $D [--mover EF:SPY:10000]      # the same numbers the app shows, to write an alert or an answer
+# 2. write riesgo, pronosticos, historial, series (mercado) and cotiz, cierres (data/users/me) in one ArtifactData batch
+```
+
+The forecast log lives in `calibration/forecasts.jsonl`, and each session commits it to its own branch. `sync.py` joins the logs of
+every branch, so the app always shows them all. When it prints `REGISTRO atrasado`, copy the newest file into this branch
+(`git show origin/BRANCH:calibration/forecasts.jsonl`) before adding forecasts, so that their numbers do not repeat.
+
+When `sync.py` prints `SPLIT de …`, confirm it in a second source and compare its date with the last change of `cartera`. If the
+units are still the old ones, multiply them by the ratio (the cost stays), add the change to `operaciones` with its `antes`
+so that it can be undone, and tell the person. If the account does not match the previous close, find out why before
+writing `cierres`.
+
+Pass `--cetes` with the last 28-day auction (Tuesdays, confirmed in two sources) when it is not the default: it sets what cash
+earns in the simulator and in the app.
+
+`sync.py` accepts the files exactly as `ArtifactData` saves them. Add `--z` once a month to renew the simulator's
+history, and publish `z20.json` and `z125.json` again next to the page. The page itself is published with the
+`Artifact` tool: `index.html` plus `engine.js`, `app.js`, `universo.json` and the two history files; leave
+`capabilities` out to keep the declared ones.
+
+Every December, add the next year's holidays: New York's in `engine.js` (`CLOSED`, `EARLY`) and `sync.py` (`HOLIDAYS`,
+`EARLY`), and in `MX_CLOSED` the days on which only Mexico closes (the exchange's calendar at bmv.com.mx, or the CNBV rules
+in the Diario Oficial). On those days nothing trades in the SIC.
+
+## Agregar una emisora
+
+1. Add it to `universo.json` (name, Google ticker, SIC ticker, sector; `px` if its history starts after 2008).
+2. `python3 apps/mesa/hoja.py OUT.csv` and upload the CSV to Google Drive as a spreadsheet; read it back and check that the
+   price, the hour and the SIC price are right (the sheet takes a few seconds to fill in).
+3. `sync.py --z`, publish the page with the new `universo.json` and history files, and write the documents.
+4. Put the new sheet's id in `config.hoja`. The old sheet can be deleted.
+
+## Checks before publishing
+
+`npm test` covers the calculations. For the page, open it at 360, 390 and 700 px in both themes, with and without
+prices, and with the market closed. Text from the database, connectors or Claude is always escaped (`h` templates and
+`md()` in `app.js`): never insert it as HTML.

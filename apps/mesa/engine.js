@@ -1,0 +1,460 @@
+/* Mesa engine: every calculation the app makes, with no page and no network, so that test/mesa.test.mjs can check it.
+ * Loaded by index.html as a plain script and by the tests with import(); both read globalThis.Mesa. */
+globalThis.Mesa = (() => {
+  "use strict";
+  const DAY = 864e5, FX = "MXN=X", FEE = 0.0029;
+  const NY = "America/New_York", MX = "America/Mexico_City", PT = "America/Los_Angeles";
+
+  // ---------- Clock and market calendar (NYSE; the Mexican exchange follows the same hours) ----------
+  const CLOSED = new Set(("2026-12-25 2027-01-01 2027-01-18 2027-02-15 2027-03-26 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 "
+    + "2027-12-24 2028-01-17 2028-02-21 2028-04-14 2028-05-29 2028-06-19 2028-07-04 2028-09-04 2028-11-23 2028-12-25").split(" "));
+  const EARLY = new Set("2026-12-24 2027-11-26 2028-07-03 2028-11-24".split(" "));
+  /** Sessions of New York on which the Mexican exchange closes (BMV calendar and CNBV rules), so nothing trades in the SIC. */
+  const MX_CLOSED = new Set("2027-02-01 2027-03-15 2027-03-25 2027-09-16 2027-11-02 2027-11-15".split(" "));
+  const formats = {};
+  const pad = (n) => String(n).padStart(2, "0");
+  const iso = (t) => new Date(t).toISOString().slice(0, 10);
+
+  function parts(t, tz) {
+    const f = formats[tz] ??= new Intl.DateTimeFormat("en-US", {
+      timeZone: tz, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const o = {};
+    for (const p of f.formatToParts(t)) o[p.type] = Number(p.value);
+    return o;
+  }
+  const offset = (t, tz) => {
+    const p = parts(t, tz);
+    return Date.UTC(p.year, p.month - 1, p.day, p.hour % 24, p.minute, p.second) - Math.floor(t / 1000) * 1000;
+  };
+  /** Calendar date (yyyy-mm-dd) of an instant in a time zone. */
+  const dateIn = (t, tz) => { const p = parts(t, tz); return `${p.year}-${pad(p.month)}-${pad(p.day)}`; };
+  /** Instant (ms) of a wall-clock date and time in a time zone, daylight saving included. */
+  const instant = (date, time, tz) => {
+    const g = Date.parse(`${date}T${time}Z`);
+    return g - offset(g - offset(g, tz), tz);
+  };
+  const isSession = (d) => { const w = new Date(`${d}T12:00:00Z`).getUTCDay(); return w > 0 && w < 6 && !CLOSED.has(d); };
+  /** The session n steps after (or before, n < 0) a date. */
+  function shift(d, n) {
+    let t = Date.parse(`${d}T12:00:00Z`);
+    for (let k = Math.abs(n); k > 0;) { t += Math.sign(n) * DAY; if (isSession(iso(t))) k--; }
+    return iso(t);
+  }
+  /** Sessions left from date a (exclusive) to date b (inclusive). */
+  function sessionsBetween(a, b) {
+    let n = 0;
+    for (let t = Date.parse(`${a}T12:00:00Z`) + DAY; iso(t) <= b; t += DAY) if (isSession(iso(t))) n++;
+    return n;
+  }
+  /** phase: abierto | antes | despues | cerrado. day: the session today's prices belong to. mxOff, mxOffNext: Mexico closes
+   * today, or on the next session. */
+  function market(now) {
+    const d = dateIn(now, NY), on = isSession(d);
+    const opens = instant(d, "09:30:00", NY), closes = instant(d, EARLY.has(d) ? "13:00:00" : "16:00:00", NY);
+    const phase = !on ? "cerrado" : now < opens ? "antes" : now < closes ? "abierto" : "despues";
+    const day = on && now >= opens ? d : shift(d, -1);
+    const nextDay = on && now < opens ? d : shift(d, 1);
+    return { phase, open: phase === "abierto", day, isToday: day === d, prev: shift(day, -1), closes, early: EARLY.has(d), nextDay, nextOpen: instant(nextDay, "09:30:00", NY), mxOff: MX_CLOSED.has(d), mxOffNext: MX_CLOSED.has(nextDay) };
+  }
+
+  // ---------- Live price sheet (Google Sheets, exported as CSV) ----------
+  const ZONES = { INDEXCBOE: "America/Chicago", BMV: MX, INDEXBMV: MX, KRX: "Asia/Seoul", INDEXNIKKEI: "Asia/Tokyo", TYO: "Asia/Tokyo", CURRENCY: PT };
+  const zoneOf = (src) => ZONES[String(src).split(":")[0]] ?? NY;
+
+  function csv(text) {
+    const rows = [];
+    let row = [], cell = "", quoted = false;
+    const s = String(text).replace(/^\ufeff/, "");
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (quoted) {
+        if (c === '"' && s[i + 1] === '"') { cell += '"'; i++; } else if (c === '"') quoted = false; else cell += c;
+      } else if (c === '"') quoted = true;
+      else if (c === ",") { row.push(cell); cell = ""; }
+      else if (c === "\n" || c === "\r") {
+        if (c === "\r" && s[i + 1] === "\n") i++;
+        row.push(cell); rows.push(row); row = []; cell = "";
+      } else cell += c;
+    }
+    if (cell || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter((r) => r.length > 1);
+  }
+
+  const number = (x) => {
+    const s = String(x ?? "").trim();
+    if (!/^-?[\d.,]+(e-?\d+)?$/i.test(s)) return null;
+    const v = Number(/^\-?\d+,\d{1,2}$/.test(s) ? s.replace(",", ".") : s.replace(/,/g, ""));
+    return Number.isFinite(v) ? v : null;
+  };
+  const stamp = (x, tz) => {
+    const m = /^(\d{4}-\d\d-\d\d)[ T](\d\d:\d\d:\d\d)$/.exec(String(x ?? "").trim());
+    return m ? instant(m[1], m[2], tz) : null;
+  };
+
+  /** {KEY: {p, prev, t, lag, sic, sicT, zone, src}} from the exported sheet; rows without a usable price go to `bad`. */
+  function readSheet(text) {
+    const rows = csv(text), head = (rows[0] ?? []).map((h) => h.trim().toLowerCase());
+    const at = Object.fromEntries(head.map((h, i) => [h, i]));
+    if (at.clave === undefined || at.precio === undefined) throw new Error("hoja sin las columnas clave y precio");
+    const quotes = {}, bad = [];
+    for (const r of rows.slice(1)) {
+      const k = (r[at.clave] ?? "").trim();
+      if (!k) continue;
+      const zone = zoneOf(r[at.fuente]), p = number(r[at.precio]), div = k === "^TNX" && p > 20 ? 10 : 1; // Google gives the yield times ten
+      const prev = number(r[at.previo]), lag = number(r[at.retraso]);
+      const sic = number(r[at.sic]), sicT = stamp(r[at.sic_hora], MX);
+      if (!(p > 0)) { bad.push(k); if (sic > 0) quotes[k] = { p: null, sic, sicT, zone, src: "Google" }; continue; }
+      quotes[k] = { p: p / div, prev: prev > 0 ? prev / div : null, t: stamp(r[at.hora], zone), lag: lag === null ? null : lag >= 1000 ? 15 : lag, sic: sic > 0 ? sic : null, sicT, zone, src: "Google" };
+    }
+    return { quotes, bad };
+  }
+
+  /** Quotes saved by the last analysis session, in the same shape: {KEY: [price, previous close, epoch seconds]}. */
+  function readSaved(doc) {
+    const out = {};
+    for (const [k, v] of Object.entries(doc?.q ?? {})) {
+      if (v?.[0] > 0) out[k] = { p: v[0], prev: v[1] > 0 ? v[1] : null, t: v[2] ? v[2] * 1000 : Date.parse(doc.t) || null, lag: 0, sic: null, sicT: null, zone: k.endsWith(".MX") ? MX : NY, src: "sesión" };
+    }
+    return out;
+  }
+
+  /** Live quotes over saved ones: the newest valid price wins (a stuck sheet must not hide a later price), and the SIC
+   * price is kept from the sheet. */
+  function merge(live, saved) {
+    const out = { ...saved };
+    for (const [k, q] of Object.entries(live ?? {})) {
+      const s = saved?.[k];
+      if (q.p === null) { if (s) out[k] = { ...s, sic: q.sic, sicT: q.sicT }; continue; }
+      out[k] = s && q.t && s.t && s.t - q.t > 10 * 60e3 ? { ...s, sic: q.sic, sicT: q.sicT } : q;
+    }
+    return out;
+  }
+
+  /** Price problems worth telling the person. `check` = {KEY: {p, t}} from the second source; `saved` = last session's quotes. */
+  function doubt(k, q, check, saved) {
+    if (!q || !(q.p > 0)) return "sin precio";
+    const c = check?.[k];
+    if (c?.p > 0 && c.t && q.t && Math.abs(c.t - q.t) < 20 * 60e3) {
+      const d = q.p / c.p - 1;
+      if (Math.abs(d) > (k === FX ? 0.005 : 0.015)) return `la segunda fuente da otro precio (${pct(d)} de diferencia)`;
+    }
+    if (k === FX && (q.p < 10 || q.p > 40)) return "tipo de cambio fuera de rango";
+    if (q.prev > 0 && Math.abs(q.p / q.prev - 1) > 0.3 && !(c?.p > 0)) return "cambio mayor a 30% sin confirmar";
+    // A split changes the price and the previous close together: only the last session's price gives it away.
+    const s = saved?.[k];
+    if (s?.p > 0 && s !== q && q.prev > 0 && q.t && s.t && Math.abs(q.t - s.t) < 8 * DAY && Math.abs(q.p / s.p - 1) > 0.25 && Math.abs(q.p / q.prev - 1) < 0.15) {
+      return `pasó de ${num(s.p, 2)} a ${num(q.p, 2)} desde la última sesión y el cambio del día no lo explica: puede ser un split, revisa tus títulos en GBM`;
+    }
+    return null;
+  }
+
+  // ---------- The account ----------
+  const isUsd = (k) => !k.endsWith(".MX");
+
+  /** Values the portfolio. fxPrev: USD/MXN at the close before `day`, so that the day's change includes the dollar.
+   * trades: purchases and sales made on `day`; what was bought counts from the price paid, not from the previous close. */
+  function value(cartera, quotes, fxPrev, day, trades = []) {
+    const fx = quotes[FX]?.p > 0 ? quotes[FX].p : null;
+    const cash = Number(cartera?.efectivo) || 0;
+    const t = { cash, inv: 0, cost: 0, dPrice: 0, dFx: 0, sic: 0, sicN: 0, fx, fxPrev: fxPrev ?? fx, missing: [], oldest: null, newest: null }, net = {};
+    for (const o of trades) {
+      const n = (net[o.k] ??= { q: 0, m: 0, n: o.n }), s = o.tipo === "compra" ? 1 : -1;
+      n.q += s * o.q; n.m += s * o.mxn;
+    }
+    t.rows = (cartera?.posiciones ?? []).map((p) => {
+      const q = quotes[p.k], usd = isUsd(p.k), f = usd ? fx : 1, f0 = usd ? (fxPrev ?? fx) : 1;
+      const cost = Number(p.c) || 0, qty = Number(p.q) || 0;
+      t.cost += cost;
+      if (!(q?.p > 0) || !f) {
+        t.missing.push(p.k);
+        t.inv += cost;
+        t.sic += cost;
+        return { ...p, q: qty, c: cost, v: cost, estimated: true, dp: 0, df: 0, d: 0, dPct: null, gain: 0, gainPct: 0, quote: q ?? null };
+      }
+      const traded = !q.t || dateIn(q.t, q.zone ?? NY) >= day;
+      const prev = traded && q.prev > 0 ? q.prev : q.p;
+      const n = net[p.k] ?? { q: 0, m: 0 }, q0 = Math.max(0, qty - n.q); // q0: units held since the previous close
+      const v = qty * q.p * f, df = q0 * prev * (f - f0), dp = v - q0 * prev * f0 - n.m - df;
+      t.inv += v; t.dPrice += dp; t.dFx += df;
+      if (q.sic > 0) { t.sic += qty * q.sic; t.sicN++; } else t.sic += v;
+      if (q.t) { t.oldest = Math.min(t.oldest ?? q.t, q.t); t.newest = Math.max(t.newest ?? q.t, q.t); }
+      return { ...p, q: qty, c: cost, v, dp, df, d: dp + df, dPct: q.p / prev - 1, gain: v - cost, gainPct: cost ? v / cost - 1 : null, quote: q, traded };
+    });
+    // Positions sold out during the day still moved the account.
+    t.closed = Object.entries(net).filter(([k, n]) => n.q < 0 && !t.rows.some((r) => r.k === k) && quotes[k]?.p > 0).map(([k, n]) => {
+      const q = quotes[k], prev = q.prev > 0 ? q.prev : q.p, f = isUsd(k) ? fx ?? 0 : 1, f0 = isUsd(k) ? fxPrev ?? fx ?? 0 : 1, df = -n.q * prev * (f - f0), d = n.q * prev * f0 - n.m;
+      t.dPrice += d - df; t.dFx += df;
+      return { k, n: n.n ?? k, q: 0, v: 0, d, dp: d - df, df, dPct: q.p / prev - 1, sold: true };
+    });
+    t.total = t.inv + cash;
+    t.d = t.dPrice + t.dFx;
+    t.dPct = t.total - t.d > 0 ? t.d / (t.total - t.d) : 0;
+    t.gain = t.inv - t.cost;
+    for (const r of t.rows) r.w = t.total ? r.v / t.total : 0;
+    return t;
+  }
+
+  /** Gap between the previous close saved by the last session and the same moment rebuilt from today's prices. A large one
+   * means a split, a trade that was not registered or a wrong price. null when it cannot be told: since that close there
+   * was a deposit, a correction or a trade of an earlier day. */
+  function mismatch(val, prior, ops = []) {
+    if (!prior || !val?.total || val.missing.length) return null;
+    const since = instant(prior.d, EARLY.has(prior.d) ? "13:00:00" : "16:00:00", NY);
+    if (ops.some((o) => Date.parse(o.t) > since && !(o.op?.f > prior.d))) return null;
+    return val.total - val.d - prior.total;
+  }
+
+  /** Share of the account by sector, cash included, largest first. */
+  function groups(val) {
+    const g = {};
+    for (const r of val.rows) g[r.g || "Otros"] = (g[r.g || "Otros"] ?? 0) + r.v;
+    if (val.cash) g.Efectivo = val.cash;
+    return Object.entries(g).map(([n, v]) => ({ n, v, w: val.total ? v / val.total : 0 })).sort((a, b) => b.v - a.v);
+  }
+
+  /** Applies a purchase or a sale to a portfolio document and returns the new one (average cost, commission included in cash). */
+  function trade(cartera, op) {
+    const c = JSON.parse(JSON.stringify(cartera)), q = Number(op.q), mxn = Number(op.mxn);
+    if (!(q > 0) || !(mxn > 0)) throw new Error("La cantidad y el importe deben ser mayores que cero.");
+    let p = c.posiciones.find((x) => x.k === op.k);
+    if (op.tipo === "compra") {
+      if (mxn > c.efectivo + 0.005) throw new Error("El importe es mayor que tu efectivo registrado. Si depositaste, actualiza primero tu efectivo.");
+      if (!p) c.posiciones.push(p = { k: op.k, n: op.n ?? op.k, q: 0, c: 0, g: op.g ?? "Otros" });
+      p.q = round(p.q + q, 6); p.c = round(p.c + mxn, 2); c.efectivo = round(c.efectivo - mxn, 2);
+    } else {
+      if (!p || q > p.q + 1e-9) throw new Error("No tienes tantos títulos de esa emisora.");
+      p.c = round(p.c * (1 - q / p.q), 2); p.q = round(p.q - q, 6); c.efectivo = round(c.efectivo + mxn, 2);
+      if (p.q <= 1e-9) c.posiciones = c.posiciones.filter((x) => x !== p);
+    }
+    return c;
+  }
+  /** A typed amount: "5,800.50", "$5800.5" or, from a keyboard with a decimal comma, "5800,50" and "5.800,50".
+   * null when it is not a number or could be read in two ways. */
+  function typed(text) {
+    let s = String(text ?? "").replace(/[$\s]|mxn|usd/gi, "");
+    if (/^(\d+,(\d{1,2}|\d{4,})|0,\d+|\d{1,3}(\.\d{3})+,\d+)$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
+    else if (/^\d{1,3}(,\d{3})+(\.\d*)?$/.test(s)) s = s.replace(/,/g, "");
+    return /^(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : null;
+  }
+  const round = (x, d) => Math.round((x + Number.EPSILON) * 10 ** d) / 10 ** d;
+
+  // ---------- Simulator: joint filtered history of every asset, in pesos ----------
+  function quantile(sorted, p) {
+    const k = p * (sorted.length - 1), lo = Math.floor(k);
+    return sorted[lo] + (sorted[Math.min(lo + 1, sorted.length - 1)] - sorted[lo]) * (k - lo);
+  }
+  const mean = (xs) => { let s = 0; for (const x of xs) s += x; return s / xs.length; };
+
+  class Sim {
+    /** z: the published z20.json or z125.json. risk: the mercado/riesgo document. H: 20 or 125 sessions. */
+    constructor(z, risk, H) {
+      const bin = atob(z.b64), u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const all = new Int16Array(u8.buffer);
+      this.n = z.n; this.H = H; this.indep = z.indep; this.scale = z.escala; this.risk = risk;
+      this.z = Object.fromEntries(z.simbolos.map((s, i) => [s, all.subarray(i * z.n, (i + 1) * z.n)]));
+      this.sig = risk.h[H].sig; this.due = risk.h[H].vence; this.memo = {};
+    }
+    has(k) { return Boolean(this.z[k] && this.sig[k]); }
+    /** Expected return for the horizon: every stock gets Cetes + the same premium. */
+    drift(k) {
+      const yr = this.H / 252, c = this.risk.cetes / 100, e = this.risk.prima / 100;
+      return { acc: c + e, no: c, idx: 0.041 + e, usd: c - 0.041 }[this.risk.tipo[k] ?? "acc"] * yr;
+    }
+    cash() { const c = this.risk.cetes / 100; return this.H <= 25 ? (c * 31) / 360 : (c * ((this.H * 365) / 252)) / 360; }
+    /** Return of one asset in every historical window, at today's volatility. flat = true removes the expected gain. */
+    returns(k, flat = false) {
+      const key = flat ? `${k}|0` : k;
+      if (this.memo[key]) return this.memo[key];
+      const src = this.has(k) ? k : "SPY", z = this.z[src], s = this.sig[src] / this.scale, r = new Float64Array(this.n);
+      for (let i = 0; i < this.n; i++) r[i] = Math.exp(z[i] * s) - 1;
+      const g = (1 + (flat ? 0 : this.drift(src))) / (1 + mean(r));
+      for (let i = 0; i < this.n; i++) r[i] = (1 + r[i]) * g - 1;
+      return (this.memo[key] = r);
+    }
+    /** Profit or loss in pesos of {KEY: amount} plus cash, in every window. */
+    run(amounts, cash = 0, cost = 0, flat = false) {
+      const out = new Float64Array(this.n).fill(cash * this.cash() - cost);
+      for (const [k, v] of Object.entries(amounts)) {
+        if (!v) continue;
+        const r = this.returns(k, flat);
+        for (let i = 0; i < this.n; i++) out[i] += v * r[i];
+      }
+      return out;
+    }
+    stats(x) {
+      const s = Float64Array.from(x).sort(), n = s.length, k = Math.max(1, Math.floor(0.05 * n));
+      let neg = 0;
+      while (neg < n && s[neg] < 0) neg++;
+      return { loss: neg / n, median: quantile(s, 0.5), p5: quantile(s, 0.05), p95: quantile(s, 0.95), worst: mean(s.subarray(0, k)), best: mean(s.subarray(n - k)), p25: quantile(s, 0.25), p75: quantile(s, 0.75) };
+    }
+    /** How often a beats b. */
+    beats(a, b) { let c = 0; for (let i = 0; i < a.length; i++) if (a[i] > b[i]) c++; return c / a.length; }
+    /** Average contribution of each amount to the worst and best 5% of the account. */
+    tails(amounts, cash = 0) {
+      const x = this.run(amounts, cash), order = Array.from(x.keys()).sort((a, b) => x[a] - x[b]), k = Math.max(1, Math.floor(0.05 * this.n));
+      const bad = order.slice(0, k), good = order.slice(-k), out = {};
+      for (const [s, v] of Object.entries(amounts)) { const r = this.returns(s); out[s] = { worst: mean(bad.map((i) => v * r[i])), best: mean(good.map((i) => v * r[i])) }; }
+      return out;
+    }
+    /** Average result of the account when an index ends in each band. bands: [[lo, hi], ...] with null for open ends. */
+    scenarios(amounts, cash, k, bands) {
+      const x = this.run(amounts, cash), r = this.returns(k);
+      return bands.map(([lo, hi]) => {
+        let s = 0, c = 0;
+        for (let i = 0; i < this.n; i++) if ((lo === null || r[i] > lo) && (hi === null || r[i] <= hi)) { s += x[i]; c++; }
+        return { p: c / this.n, mean: c ? s / c : 0 };
+      });
+    }
+  }
+
+  /** Applies moves [{de, a, m}] (KEY or "EF" for cash, pesos) with GBM's fee; returns the new amounts, cost and tax estimate. */
+  function applyMoves(val, moves, fee = FEE) {
+    const amounts = {}, basis = {};
+    for (const r of val.rows) { amounts[r.k] = (amounts[r.k] ?? 0) + r.v; basis[r.k] = (basis[r.k] ?? 0) + r.c; }
+    let cash = val.cash, cost = 0, gain = 0;
+    const applied = [];
+    for (const mv of moves) {
+      const have = mv.de === "EF" ? cash : amounts[mv.de] ?? 0, m = Math.min(Math.max(0, Number(mv.m) || 0), have);
+      if (!(m > 0) || mv.de === mv.a) continue;
+      let net = m;
+      if (mv.de === "EF") cash -= m;
+      else {
+        const part = m / have, b = (basis[mv.de] ?? 0) * part;
+        gain += m - b; basis[mv.de] -= b; amounts[mv.de] = have - m;
+        if (amounts[mv.de] < 0.005) delete amounts[mv.de];
+        cost += m * fee; net -= m * fee;
+      }
+      if (mv.a === "EF") cash += net;
+      else { const f = net * fee; cost += f; amounts[mv.a] = (amounts[mv.a] ?? 0) + net - f; basis[mv.a] = (basis[mv.a] ?? 0) + net - f; }
+      applied.push({ ...mv, m });
+    }
+    return { amounts, cash, cost, gain, tax: Math.max(0, gain) * 0.1, applied };
+  }
+
+  /** Before and after of a set of moves. The fee counts once as a loss and also leaves less money working. */
+  function compareMoves(sim, val, moves) {
+    const now = Object.fromEntries(val.rows.map((r) => [r.k, 0]));
+    for (const r of val.rows) now[r.k] += r.v;
+    const a = sim.run(now, val.cash), plan = applyMoves(val, moves);
+    const b = sim.run(plan.amounts, plan.cash, plan.cost);
+    return { before: sim.stats(a), after: sim.stats(b), beats: sim.beats(b, a), plan, unknown: Object.keys(plan.amounts).filter((k) => !sim.has(k)) };
+  }
+
+  // ---------- Forecasts ----------
+  /** Where a pending forecast stands with today's price. hit: whether the event would count as happened right now. */
+  function standing(f, quotes) {
+    const q = quotes[f.k];
+    if (!(q?.p > 0) || !(f.b > 0)) return null;
+    const ret = q.p / f.b - 1;
+    const hit = f.op ? { le: ret <= f.th, lt: ret < f.th, ge: ret >= f.th, gt: ret > f.th }[f.op] : ret >= f.lo && ret <= f.hi;
+    return { ret, hit };
+  }
+
+  /** Whole numbers that add up to `total`, in proportion to ps (largest remainder). */
+  function share(ps, total) {
+    const t = ps.reduce((a, b) => a + Math.max(0, b), 0);
+    if (!t) return ps.map((_, i) => (i ? 0 : total));
+    const raw = ps.map((p) => (Math.max(0, p) / t) * total), out = raw.map(Math.floor), order = raw.map((x, i) => [x - out[i], i]).sort((a, b) => b[0] - a[0]);
+    for (let k = 0, left = total - out.reduce((a, b) => a + b, 0); k < left; k++) out[order[k % order.length][1]]++;
+    return out;
+  }
+  /** An index's odds as whole percentages in six bands: -10% or worse, -10 to -5, -5 to 0, 0 to 5, 5 to 10, +10% or better.
+   * The three falls add up to the rounded chance of ending lower, so every screen shows the same figure. */
+  function bands(p) {
+    const down = Math.round(p["0"].p * 100);
+    return [...share([p["-10"].p, p["-5"].p - p["-10"].p, p["0"].p - p["-5"].p], down), ...share([1 - p["0"].p - p["5"].p, p["5"].p - p["10"].p, p["10"].p], 100 - down)];
+  }
+
+  // ---------- What deserves attention ----------
+  const LIMITS = { cuenta: 2, posicion: 5, sox: 4, usd: 1.5, vix: 25, niveles: [] };
+
+  function attention({ val, quotes, limits, agenda, now, mk, check, live, saved, gap }) {
+    const u = { ...LIMITS, ...(limits ?? {}) }, out = [], day = mk.isToday ? "hoy" : `el ${weekday(mk.day)}`;
+    const move = (k) => { const q = quotes[k]; return q?.p > 0 && q.prev > 0 && (!q.t || dateIn(q.t, q.zone ?? NY) >= mk.day) ? q.p / q.prev - 1 : null; };
+    const add = (lvl, txt, k) => out.push({ lvl, txt, k });
+    if (val && Math.abs(val.dPct) * 100 >= u.cuenta) add("urgente", `Tu cuenta se movió ${pct(val.dPct)} ${day}: ${money(val.d, true)}.`);
+    for (const r of val?.rows ?? []) if (r.dPct !== null && Math.abs(r.dPct) * 100 >= u.posicion) add("urgente", `${r.n} se movió ${pct(r.dPct)} ${day}: ${money(r.d, true)} en tu cuenta.`, r.k);
+    const sox = move("^SOX");
+    if (sox !== null && Math.abs(sox) * 100 >= u.sox) add("urgente", `El índice de chips se movió ${pct(sox)} ${day}.`, "^SOX");
+    if (val?.fx && val.fxPrev && Math.abs(val.fx / val.fxPrev - 1) * 100 >= u.usd) add("urgente", `El dólar se movió ${pct(val.fx / val.fxPrev - 1)} ${day}, a ${num(val.fx, 2)}.`, FX);
+    const vix = quotes["^VIX"]?.p, vix3 = quotes["^VIX3M"]?.p;
+    if (vix >= u.vix) add("urgente", `El VIX, que mide el miedo, está en ${num(vix, 1)}; tu límite es ${u.vix}.`, "^VIX");
+    if (vix > 0 && vix3 > 0 && vix / vix3 >= 1) add("urgente", `El VIX de hoy supera al de 3 meses (${num(vix / vix3, 2)}): el mercado paga más por protegerse ya.`, "^VIX");
+    for (const l of u.niveles ?? []) {
+      const p = quotes[l.k]?.p;
+      if (p > 0 && (l.dir === "arriba" ? p >= l.v : p <= l.v)) add("urgente", `${l.n ?? l.k} cruzó ${l.dir === "arriba" ? "hacia arriba" : "hacia abajo"} el nivel ${num(l.v, 0, true)}: está en ${num(p, l.v < 100 ? 2 : 0, true)}.`, l.k);
+    }
+    const kept = [];
+    for (const k of new Set([...(val?.rows ?? []).map((r) => r.k), FX])) {
+      const q = quotes[k], d = doubt(k, q, check, saved);
+      if (d) add("dato", `${nameOf(val, k)}: ${d}. Se usa ${q?.p > 0 ? `el precio de ${q.src === "sesión" ? "la última sesión" : q.src}` : "tu costo como estimación"}.`, k);
+      else if (live && q.src === "sesión") kept.push(nameOf(val, k));
+    }
+    if (kept.length) add("dato", `${kept.length > 3 ? `${kept.length} precios` : kept.join(", ")}: la hoja en vivo no trae uno más nuevo y uso el que guardó la última sesión.`);
+    if (gap && Math.abs(gap) > 0.01 * val.total) add("dato", `Tu cuenta no cuadra con el cierre anterior: ${gap > 0 ? "sobran" : "faltan"} ${money(Math.abs(gap))} (${pct(Math.abs(gap) / val.total, 1, false)}). Puede ser un split, un movimiento sin registrar o un precio equivocado. Compárala con GBM en Cartera.`);
+    for (const e of upcoming(agenda, now, 48)) add("fecha", `${when(e, now)}: ${stop(e.n)}${e.nota ? ` ${e.nota}` : ""}`, e.k);
+    const rank = { urgente: 0, dato: 1, fecha: 2 };
+    return out.sort((a, b) => rank[a.lvl] - rank[b.lvl]);
+  }
+  /** Ends a sentence once, even after "EE. UU." */
+  const stop = (s) => (/[.!?…]$/.test(s) ? s : `${s}.`);
+  const nameOf = (val, k) => k === FX ? "Dólar" : val?.rows.find((r) => r.k === k)?.n ?? k;
+
+  /** Agenda items not over yet, within `hours` (null = all), soonest first. An item has t (instant) or f (date only). */
+  function upcoming(agenda, now, hours = null) {
+    const end = (e) => (e.t ? Date.parse(e.t) + 2 * 36e5 : instant(e.f, "23:59:59", NY)), start = (e) => (e.t ? Date.parse(e.t) : instant(e.f, "00:00:00", NY));
+    return (agenda?.items ?? []).filter((e) => (e.t || e.f) && end(e) >= now && (hours === null || start(e) <= now + hours * 36e5)).sort((a, b) => start(a) - start(b));
+  }
+
+  // ---------- Words and numbers (Spanish, Mexican format) ----------
+  const DAYS = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"], MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+  let zone = PT;
+  try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || PT; } catch { /* keep Pacific */ }
+  const group = (s) => s.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  function num(x, dec = 0, thousands = true) {
+    if (x === null || x === undefined || !Number.isFinite(x)) return "–";
+    const [i, d] = Math.abs(x).toFixed(dec).split("."), zero = Number(Math.abs(x).toFixed(dec)) === 0;
+    return (x < 0 && !zero ? "−" : "") + (thousands ? group(i) : i) + (d ? `.${d}` : "");
+  }
+  function money(x, sign = false, dec = 0) {
+    if (x === null || x === undefined || !Number.isFinite(x)) return "–";
+    const zero = Number(Math.abs(x).toFixed(dec)) === 0;
+    return `${x < 0 && !zero ? "−\u2060" : sign && !zero ? "+" : ""}$${num(Math.abs(x), dec)}`;
+  }
+  function pct(x, dec = 1, sign = true) {
+    if (x === null || x === undefined || !Number.isFinite(x)) return "–";
+    const v = x * 100, zero = Number(Math.abs(v).toFixed(dec)) === 0;
+    return `${v < 0 && !zero ? "−\u2060" : sign && !zero ? "+" : ""}${num(Math.abs(v), dec)}%`;
+  }
+  /** A probability as a whole percentage; never claims 0% or 100%. */
+  const prob = (x) => (x === null || x === undefined ? "–" : x > 0 && x < 0.01 ? "menos de 1%" : x < 1 && x > 0.99 ? "más de 99%" : `${Math.round(x * 100)}%`);
+  /** "4 de cada 10", for people who read odds better as counts. */
+  const outOf = (x) => { const n = Math.round(x * 10); return n < 1 ? `${Math.max(1, Math.round(x * 100))} de cada 100` : n > 9 ? `${Math.min(99, Math.round(x * 100))} de cada 100` : `${n} de cada 10`; };
+  const weekday = (d) => DAYS[new Date(`${d}T12:00:00Z`).getUTCDay()];
+  const shortDate = (d, year = false) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}${year ? ` ${d.slice(0, 4)}` : ""}`;
+  function clock(t, seconds = false, tz = zone) {
+    if (!t) return "–";
+    const p = parts(t, tz), h = p.hour % 12 || 12;
+    return `${h}:${pad(p.minute)}${seconds ? `:${pad(p.second)}` : ""}\u00a0${p.hour % 24 < 12 ? "AM" : "PM"}`;
+  }
+  /** "hoy 5:30 AM", "mañana 5:30 AM", "jueves 24 dic 10:00 AM" */
+  function when(e, now, tz = zone) {
+    const d = e.t ? dateIn(Date.parse(e.t), tz) : e.f, today = dateIn(now, tz), tomorrow = dateIn(now + DAY, tz);
+    const label = d === today ? "hoy" : d === tomorrow ? "mañana" : d === dateIn(now - DAY, tz) ? "ayer" : `${weekday(d)} ${shortDate(d)}`;
+    return cap(label + (e.t ? ` ${clock(Date.parse(e.t), false, tz)}` : e.cuando ? ` ${e.cuando}` : ""));
+  }
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  function ago(t, now) {
+    if (!t) return "sin hora";
+    const s = Math.max(0, Math.round((now - t) / 1000));
+    if (s < 90) return s < 5 ? "ahora" : `hace ${s} s`;
+    const m = Math.round(s / 60);
+    if (m < 90) return `hace ${m} min`;
+    const h = Math.round(m / 60);
+    return h < 36 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
+  }
+
+  return { DAY, FX, FEE, NY, MX, PT, LIMITS, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
+    standing, share, bands, attention, upcoming, stop, num, money, pct, prob, outOf, weekday, shortDate, clock, when, cap, ago, get zone() { return zone; }, set zone(z) { zone = z; } };
+})();
