@@ -83,6 +83,7 @@ const FEEDS = [
   ["Investing.com", "es", "https://mx.investing.com/rss/news_25.rss"], ["Reserva Federal", "en", "https://www.federalreserve.gov/feeds/press_all.xml"], ["BEA", "en", "https://apps.bea.gov/rss/rss.xml"], ["BLS", "en", "https://www.bls.gov/feed/bls_latest.rss"],
 ];
 const OPINION = /better (buy|stock|dividend)|(should|could|would|can) you|is (it|now|this|[\w&. ]+ stock) (a|too|time|still)|stocks? (to (buy|own|watch|hold)|that|for)|\$\d[\d,]* (to invest|into|in)|millionaire|retire|forever|vs\.? |which .+(stock|company)|prediction|here'?s (how|why|what)|why i\b|my (top|favorite)|undervalued|overvalued|bull case|bear case|buy the dip|reasons? (to|why)|no-brainer|magnificent|skyrocket|incredible|(great|bad) news|one thing|big reason|where i stand|heavily search|trending stock|(need|facts|what) to know|you should know|key insights|facts to note|some information|(larger|bigger) (drop|fall|gain|decline)|(dips?|declines?|drops?|falls?|gains?|rises?|ascends?) (more than|while)|outpaces|etf (in|out)flow|option activity|shares cross|analyst blog|(research|stock|analyst) reports|brokers suggest|dow movers|\?$/i;
+const MARKET = /trump|\bfed\b|tariff|arancel|china|chip|\bAI\b|\bIA\b|rate|tasa|inflaci|inflation|\boil\b|crude|petr[oó]leo|gold|\boro\b|dollar|d[oó]lar|peso\b|bond|bono|stock|bolsa|acciones|earnings|recesi|recession|economy|econom[ií]a|treasury|banxico|hacienda|t-mec|usmca|\bwar\b|guerra|iran|irán|russia|rusia|bitcoin|credit/i;
 const text = (s) => String(s ?? "").replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&(amp|lt|gt|quot|apos|nbsp);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " })[e]).replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
 async function feed([outlet, lang, url]) {
   const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; market-data-client)", Accept: "application/rss+xml, application/xml, text/xml, */*" }, signal: AbortSignal.timeout(15000) });
@@ -95,7 +96,7 @@ async function feed([outlet, lang, url]) {
 }
 /** Words that identify a symbol in a headline; the rest use the first words of their name. */
 const NAMES = { "NVDA": "NVIDIA|Nvidia", "GOOGL": "Alphabet|Google", "TSM": "TSMC|Taiwan Semiconductor", "XYZ": "Block Inc|Cash App|Jack Dorsey", "KO": "Coca[- ]Cola", "JNJ": "Johnson & Johnson|J&J", "BE": "Bloom Energy", "TMUS": "T-Mobile", "AMX": "América Móvil|America Movil", "FMX": "FEMSA", "HON": "Honeywell", "USB": "U\\.?S\\.? Bancorp", "TBBB": "Tiendas 3B|BBB Foods", "VIST": "Vista Energy", "ALPEKA.MX": "Alpek",
-  "NAFTRACISHRS.MX": "BMV|Bolsa [Mm]exicana|S&P/BMV", "^SOX": "[Cc]hip stocks|[Cc]hipmakers?|[Ss]emiconductor(s|es)?", "^NDX": "Nasdaq", "^GSPC": "S&P 500|Wall Street", "^TNX": "Treasury yields?|bonos del Tesoro", "MXN=X": "[Pp]eso mexicano|[Mm]exican peso|precio del dólar|tipo de cambio|Peso ", "GLD": "[Gg]old|[Oo]ro", "XBI": "[Bb]iotech(s|nolog[ií]a)?", "XLE": "[Oo]il|[Pp]etróleo|OPEC|OPEP", "^KS11": "KOSPI|Kospi", "^N225": "Nikkei 225|Tokyo stocks" };
+  "NAFTRACISHRS.MX": "BMV|Bolsa [Mm]exicana|S&P/BMV", "^SOX": "[Cc]hip stocks|[Cc]hipmakers?|[Ss]emiconductor(s|es)?", "^NDX": "Nasdaq", "^GSPC": "S&P 500|Wall Street", "^TNX": "Treasury yields?|bonos del Tesoro", "MXN=X": "[Pp]eso mexicano|[Mm]exican peso|[Tt]ipo de cambio|Dólar (abre|cierra|hoy)|Peso(?! (chileno|argentino|colombiano|dominicano))", "GLD": "[Gg]old|[Oo]ro", "XBI": "[Bb]iotech(s|nolog[ií]a)?", "XLE": "[Oo]il|[Pp]etróleo|OPEC|OPEP", "^KS11": "KOSPI|Kospi", "^N225": "Nikkei 225|Tokyo stocks" };
 const isCompany = ([k, u]) => !u.etf && !["idx", "vol", "tasa", "ref", "fx", "no"].includes(u.t) && !k.includes(".");
 const matcher = Object.fromEntries(Object.entries(uni).filter(([k, u]) => NAMES[k] || isCompany([k, u]) || k.endsWith(".KS")).map(([k, u]) => [k, new RegExp(`(^|[^\\w])(${NAMES[k] ?? u.n.replace(/\s*\(.*\)/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?![\\w])`)]));
 
@@ -127,9 +128,12 @@ const FORMS = { "10-K": "reporte anual", "10-Q": "reporte trimestral", "20-F": "
 async function filings() {
   const tickers = Object.values(await httpGet("www", "/files/company_tickers.json")), cik = Object.fromEntries(tickers.map((x) => [x.ticker, String(x.cik_str).padStart(10, "0")])), keys = {}, out = {};
   for (const [k, u] of Object.entries(uni)) if (isCompany([k, u]) && cik[k]) (keys[cik[k]] ??= []).push(k);
-  const r = await httpGet("efts", `/LATEST/search-index?forms=8-K,10-Q,10-K,6-K,20-F&dateRange=custom&startdt=${iso(now - 12 * DAY).slice(0, 10)}&enddt=${today}&ciks=${Object.keys(keys).join(",")}`);
-  const seen = new Set();
-  for (const { _id, _source: s } of r.hits?.hits ?? []) {
+  const ids = Object.keys(keys), hits = [], seen = new Set();
+  for (let i = 0; i < ids.length; i += 15) { // its search fails now and then: one part must not lose the rest
+    const r = await attempt(`SEC, parte ${i / 15 + 1}`, () => httpGet("efts", `/LATEST/search-index?forms=8-K,10-Q,10-K,6-K,20-F&dateRange=custom&startdt=${iso(now - 12 * DAY).slice(0, 10)}&enddt=${today}&ciks=${ids.slice(i, i + 15).join(",")}`));
+    hits.push(...(r?.hits?.hits ?? []));
+  }
+  for (const { _id, _source: s } of hits) {
     const [acc, doc] = _id.split(":"), form = (s.form ?? s.root_forms?.[0] ?? "").replace("/A", "");
     if (seen.has(acc)) continue;
     seen.add(acc);
@@ -151,6 +155,6 @@ for (const x of [...news.items, ...Object.values(news.by).flat()].filter((y, i, 
   if (g) g.push(x); else groups.push([x]);
 }
 const line = (x) => `${x.t ? iso(x.t).slice(5, 16).replace("T", " ") : "sin hora"} | ${x.m} | ${x.h}${x.d ? ` | ${x.d}` : ""} | ${x.u}`, many = groups.filter((g) => new Set(g.map((x) => x.m)).size > 1);
-fs.writeFileSync(path.join(dir, "lectura.txt"), [`# Contado por dos o más medios (${many.length})`, ...many.map((g) => g.map(line).join("\n   = ")), "", "# Por emisora", ...Object.entries(news.by).flatMap(([k, l]) => [`## ${k}`, ...l.sort((a, b) => (b.t ?? 0) - (a.t ?? 0)).slice(0, 8).map(line)]), "", "# Reportes a la SEC", ...Object.entries(sec ?? {}).flatMap(([k, l]) => l.map((x) => `${k} ${x.slice(0, 3).join(" | ")}`))].join("\n"));
+fs.writeFileSync(path.join(dir, "lectura.txt"), [`# Contado por dos o más medios (${many.length})`, ...many.map((g) => g.map(line).join("\n   = ")), "", "# Por emisora", ...Object.entries(news.by).flatMap(([k, l]) => [`## ${k}`, ...l.sort((a, b) => (b.t ?? 0) - (a.t ?? 0)).slice(0, 8).map(line)]), "", "# Otros de las últimas 30 horas", ...news.items.filter((x) => x.t && now - x.t < 30 * 36e5 && MARKET.test(x.h) && !OPINION.test(x.h) && !Object.values(news.by).some((l) => l.includes(x))).sort((a, b) => b.t - a.t).slice(0, 60).map((x) => `${x.m} | ${x.h}`), "", "# Reportes a la SEC", ...Object.entries(sec ?? {}).flatMap(([k, l]) => l.map((x) => `${k} ${x.slice(0, 3).join(" | ")}`))].join("\n"));
 console.log(`termómetro: ${thermo.items.length} de 9 indicadores | titulares: ${news.items.length} de ${FEEDS.length} canales, ${Object.keys(news.by).length} claves con noticias, ${many.length} temas en dos o más medios | SEC: ${sec ? Object.values(sec).flat().length : 0} reportes${Object.keys(fails).length ? ` | sin respuesta: ${JSON.stringify(fails)}` : ""}`);
 process.exit(0);

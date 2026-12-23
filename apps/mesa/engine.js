@@ -427,9 +427,9 @@ globalThis.Mesa = (() => {
     }
     const kept = [];
     for (const k of new Set([...(val?.rows ?? []).map((r) => r.k), FX])) {
-      const q = quotes[k], d = doubt(k, q, check, saved, evidence(k, proof, quotes, check));
+      const q = quotes[k], e = evidence(k, proof, quotes, check), d = doubt(k, q, check, saved, e);
       if (d) add("dato", `${nameOf(val, k)}: ${d}. Se usa ${q?.p > 0 ? `el precio de ${q.src === "sesión" ? "la última sesión" : q.src}` : "tu costo como estimación"}.`, k);
-      else if (live && q.src === "sesión") kept.push(nameOf(val, k));
+      else if (live && q.src === "sesión" && !(e?.n > 1 && q.t && dateIn(q.t, q.zone ?? NY) === e.d)) kept.push(nameOf(val, k)); // a close that two sources confirm needs no notice
     }
     if (kept.length) add("dato", `${kept.length > 3 ? `${kept.length} precios` : kept.join(", ")}: la hoja en vivo no trae uno más nuevo y uso el que guardó la última sesión.`);
     if (gap && Math.abs(gap) > 0.01 * val.total) add("dato", `Tu cuenta no cuadra con el cierre anterior: ${gap > 0 ? "sobran" : "faltan"} ${money(Math.abs(gap))} (${pct(Math.abs(gap) / val.total, 1, false)}). Puede ser un split, un movimiento sin registrar o un precio equivocado. Compárala con GBM en Cartera.`);

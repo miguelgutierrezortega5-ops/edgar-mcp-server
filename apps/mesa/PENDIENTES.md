@@ -1,0 +1,26 @@
+# Mejoras pendientes de la Mesa
+
+Lista de trabajo para las sesiones que mantienen la aplicación. Se toma una por vez, de arriba hacia abajo, y se tacha con su
+fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces privados.
+
+## Por hacer
+
+1. **¿Le gano al mercado?** Comparar la cuenta, desde su primer cierre guardado, con tres alternativas en pesos: S&P 500, Cetes y
+   mitad y mitad. Con los depósitos y retiros descontados.
+2. **Sobreprecio en México.** Avisar cuando el precio del SIC se aleje más de 1.5% del de Nueva York convertido a pesos: ahí conviene
+   mirar el precio antes de operar.
+3. **Cierre fiscal.** Ganancias y pérdidas realizadas del año, y el impuesto estimado, a partir de las operaciones registradas.
+4. **Reportes con dos consensos.** En la ficha de cada emisora: fecha, utilidad esperada según dos fuentes, y movimiento que pagan las
+   opciones contra el promedio de sus reportes.
+5. **Dividendos.** Próxima fecha y monto estimado en pesos, con dos fuentes.
+6. **Volatilidad de opciones con dos fuentes.** Hoy sale solo de Nasdaq.
+7. **Simulador con 2000–2002.** Hoy empieza en 2008; agregar esa caída para las claves que tienen historia.
+8. **Calibración.** Al calificar los pronósticos del 31 de diciembre y del 7 de enero, revisar si el tramo de 40–60% sigue saliendo más
+   veces de lo dicho.
+9. **S&P 500 y VIX confirmados la misma tarde** desde la sesión: la Reserva Federal los publica al día siguiente. FMP los trae gratis.
+10. **Corea** solo tiene Yahoo y Google. EODHD puede ser la tercera.
+
+## Hecho
+
+- 2026-12-22: cada precio comparado entre fuentes independientes, historia de 10 años revisada, dólar y volatilidad de series
+  oficiales, pronósticos calificados con dos fuentes, termómetro del mercado, noticias con dos o más medios y reportes a la SEC.

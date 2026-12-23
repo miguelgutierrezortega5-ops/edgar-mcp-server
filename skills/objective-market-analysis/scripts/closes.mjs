@@ -9,7 +9,8 @@
  * Sources:
  *   yahoo    every symbol. For MXN=X, the hourly price at 16:00 in New York (two years and a half): its daily "close" is that of
  *            the day before since 2018, and its dates are a day off in summer. Do not use it.
- *   nasdaq   US shares and funds (":etf" after the symbol saves a request), ^NDX, ^SOX and ^IXIC.
+ *   nasdaq   US shares and funds (":etf" after the symbol saves a request); ^NDX, ^SOX and ^IXIC from the next day on, because its
+ *            quote page for an index can serve a price of mid-session under the day's date.
  *   fed      FRED's copies of the official series: ^GSPC, ^NDX, ^IXIC, ^DJI, ^N225, Cboe's ^VIX, ^VXN and ^VIX3M, ^TNX and the
  *            dollar at noon. A day late; the dollar, once a week.
  *   tesoro   ^TNX (US Treasury).   banxico, bce   MXN=X, fixed at noon in Mexico and early in the afternoon in Frankfurt.
@@ -60,10 +61,10 @@ export function settle(k, s, h = {}) {
   return { c: s[boss ?? ok[0]], ok, no: names.filter((n) => !ok.includes(n)) };
 }
 
-/** The date of a price that Nasdaq labels as a close: "Closed at Dec 22, 2026 4:00 PM ET" or, for an index, the date alone. */
+/** The date of a price that Nasdaq labels as a close: "Closed at Dec 22, 2026 4:00 PM ET". Any other label is a trade. */
 export function closeDate(stamp) {
-  const m = /^(Closed at )?([A-Z][a-z]{2}) (\d{1,2}), (\d{4})( \d{1,2}:\d{2} [AP]M ET)?$/.exec(stamp ?? "");
-  return m && (m[1] || !m[5]) ? `${m[4]}-${String(MONTHS.indexOf(m[2]) + 1).padStart(2, "0")}-${m[3].padStart(2, "0")}` : null;
+  const m = /^Closed at ([A-Z][a-z]{2}) (\d{1,2}), (\d{4}) \d{1,2}:\d{2} [AP]M ET$/.exec(stamp ?? "");
+  return m ? `${m[3]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, "0")}-${m[2].padStart(2, "0")}` : null;
 }
 
 const clocks = {};
@@ -118,8 +119,8 @@ const SOURCES = {
         for (const r of h.data?.tradesTable?.rows ?? []) if (num(r.close)) px[`${r.date.slice(6)}-${r.date.slice(0, 2)}-${r.date.slice(3, 5)}`] = num(r.close);
         if (!Object.keys(px).length) continue;
         // The history takes some hours to include the day; the quote page shows its close since the bell.
-        const q = (await get("nasdaq", `/api/quote/${s}/info?assetclass=${cls}`)).data;
-        for (const x of /open/i.test(q?.marketStatus ?? "") ? [] : [q?.primaryData, q?.secondaryData]) { const d = closeDate(x?.lastTradeTimestamp); if (d && num(x.lastSalePrice)) px[d] ??= num(x.lastSalePrice); }
+        const q = cls === "index" ? null : (await get("nasdaq", `/api/quote/${s}/info?assetclass=${cls}`)).data;
+        for (const x of [q?.primaryData, q?.secondaryData]) { const d = closeDate(x?.lastTradeTimestamp); if (d && num(x.lastSalePrice)) px[d] ??= num(x.lastSalePrice); }
         break;
       }
       if (Object.keys(px).length) out[k] = px;
@@ -206,8 +207,8 @@ export async function closes(list, { since, extra = {}, yahoo = true } = {}) {
     try { px[name] = { ...px[name], ...(await read(list, from, get, hours)) }; } catch (e) { fallas[name] = String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 140); }
   }));
   let r = join(structuredClone(px), hours);
-  const newest = Object.values(px.nasdaq ?? {}).flatMap(Object.keys).sort().at(-1), us = ([k]) => isUs(k) || NASDAQ_INDEX[k];
-  const doubt = list.filter((x) => us(x) && (!px.nasdaq?.[x[0]]?.[newest] || Object.values(r.q[x[0]] ?? {}).some((y) => y.no.includes("nasdaq") || (y.no.length && y.ok[0] === "nasdaq"))));
+  const newest = Object.values(px.nasdaq ?? {}).flatMap(Object.keys).sort().at(-1), lacks = ([k]) => isUs(k) && !px.nasdaq?.[k]?.[newest];
+  const doubt = list.filter((x) => (isUs(x[0]) || NASDAQ_INDEX[x[0]]) && (lacks(x) || Object.values(r.q[x[0]] ?? {}).some((y) => y.no.includes("nasdaq") || (y.no.length && y.ok[0] === "nasdaq"))));
   if (newest && doubt.length) { // some of its servers answer with a price from earlier in the day, or with nothing: ask again before raising an alarm
     await new Promise((ok) => setTimeout(ok, 1500));
     try { Object.assign(px.nasdaq, await SOURCES.nasdaq(doubt, from, get, hours)); r = join(px, hours); } catch { /* the first answer stands */ }

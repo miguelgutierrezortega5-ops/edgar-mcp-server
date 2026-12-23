@@ -210,7 +210,8 @@ test("several sources: the majority decides, the official series rules volatilit
 
 test("several sources: dates, repeated closes and gaps", () => {
   assert.equal(closeDate("Closed at Dec 22, 2026 4:00 PM ET"), "2026-12-22");
-  assert.equal(closeDate("Dec 2, 2026"), "2026-12-02");
+  assert.equal(closeDate("Closed at Dec 2, 2026 1:00 PM ET"), "2026-12-02");
+  assert.equal(closeDate("Dec 22, 2026"), null); // an index: it can be a price of mid-session
   assert.equal(closeDate("Dec 22, 2026 6:29 PM ET"), null); // after hours
   assert.equal(new Date(instant("2026-12-22", 16, "America/New_York")).toISOString(), "2026-12-22T21:00:00.000Z");
   assert.equal(new Date(instant("2026-07-14", 16, "America/New_York")).toISOString(), "2026-07-14T20:00:00.000Z");
