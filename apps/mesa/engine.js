@@ -130,9 +130,49 @@ globalThis.Mesa = (() => {
     return out;
   }
 
-  /** Price problems worth telling the person. `check` = {KEY: {p, t}} from the second source; `saved` = last session's quotes. */
-  function doubt(k, q, check, saved) {
+  // ---------- How many sources say the same ----------
+  const SOURCES = { google: "Google Finance", yahoo: "Yahoo", nasdaq: "Nasdaq", bmv: "Bolsa Mexicana (BMV)", fed: "Reserva Federal", tesoro: "Tesoro de EE. UU.", banxico: "Banxico", bce: "Banco Central Europeo", fmp: "FMP", sic: "Precio en México (SIC)", eodhd: "EODHD", fiscal: "Fiscal.ai" };
+  /** Largest gap between two closes that count as the same; closes.mjs uses these figures too. */
+  const near = (k) => (k === FX ? 0.004 : k === "^TNX" || /^\^(VIX|VXN)/.test(k) ? 0.012 : k.startsWith("^") ? 0.002 : 0.003);
+  const bell = (d) => instant(d, EARLY.has(d) ? "13:00:00" : "16:00:00", NY);
+
+  /** Who confirms the last close that a session checked (`doc` = mercado/fuentes): its sources, plus Google when its price, or
+   * the previous close it measures the day from, is that same close, and FMP when it was read after it.
+   * {d, c, list: [{src, p, ok, at}], n}; n = how many agree. A central bank's dollar is compared with the market at its own hour (at). */
+  function evidence(k, doc, live, check) {
+    const [d, c, s, h] = doc?.q?.[k]?.[0] ?? [];
+    if (!(c > 0)) return null;
+    const list = [], end = bell(d), put = (src, p, at) => list.push({ src, p, at: at ?? null, ok: Math.abs(p / (at ?? c) - 1) <= near(k) });
+    for (const [src, p] of Object.entries(s)) put(src, p, h?.[src]);
+    const q = live?.[k], f = check?.[k];
+    if (q?.p > 0 && q.t && q.src === "Google") {
+      const day = dateIn(q.t, q.zone ?? NY), local = ![NY, MX, "America/Chicago"].includes(q.zone);
+      if (k === FX) { if (Math.abs(q.t - end) < 20 * 60e3) put("google", q.p); }
+      else if (day === d) { if (local || q.t >= end - 30 * 60e3) put("google", q.p); }
+      else if (day > d && q.prev > 0 && shift(d, 1) === day) put("google", q.prev);
+    }
+    if (f?.p > 0 && f.t >= end - 60e3 && f.t < (k === FX ? end + 20 * 60e3 : instant(shift(d, 1), "09:30:00", NY))) put("fmp", f.p);
+    return { d, c, list, n: list.filter((x) => x.ok).length };
+  }
+
+  /** Who confirms the price on screen at this moment: FMP, and the same share in Mexico (SIC) converted to dollars. */
+  function liveProof(k, q, check, fx) {
+    if (!(q?.p > 0) || !q.t) return [];
+    const out = [], f = check?.[k];
+    if (f?.p > 0 && Math.abs(f.t - q.t) < 20 * 60e3) out.push({ src: "fmp", p: f.p, t: f.t, gap: f.p / q.p - 1, ok: Math.abs(f.p / q.p - 1) <= (k === FX ? 0.005 : 0.015) });
+    if (q.sic > 0 && q.sicT && fx > 0 && isUsd(k) && Math.abs(q.sicT - q.t) < 40 * 60e3) out.push({ src: "sic", p: q.sic / fx, t: q.sicT, gap: q.sic / fx / q.p - 1, ok: Math.abs(q.sic / fx / q.p - 1) <= 0.02 });
+    return out;
+  }
+
+  /** Price problems worth telling the person. `check` = {KEY: {p, t}} from the second source; `saved` = last session's quotes;
+   * `proof` = evidence(k, ...). */
+  function doubt(k, q, check, saved, proof) {
     if (!q || !(q.p > 0)) return "sin precio";
+    if (proof && proof.n < proof.list.length && proof.list.length > 1) {
+      const out = proof.list.filter((x) => !x.ok), day = shortDate(proof.d);
+      if (proof.n < 2) return `las fuentes no coinciden en el cierre del ${day} (${proof.list.map((x) => `${SOURCES[x.src] ?? x.src} ${num(x.p, 2)}`).join(", ")})`;
+      if (out.some((x) => x.src === "google")) return `Google da ${num(out.find((x) => x.src === "google").p, 2)} como cierre del ${day} y otras ${proof.n} fuentes dan ${num(proof.c, 2)}`;
+    }
     const c = check?.[k];
     if (c?.p > 0 && c.t && q.t && Math.abs(c.t - q.t) < 20 * 60e3) {
       const d = q.p / c.p - 1;
@@ -369,7 +409,7 @@ globalThis.Mesa = (() => {
   // ---------- What deserves attention ----------
   const LIMITS = { cuenta: 2, posicion: 5, sox: 4, usd: 1.5, vix: 25, niveles: [] };
 
-  function attention({ val, quotes, limits, agenda, now, mk, check, live, saved, gap }) {
+  function attention({ val, quotes, limits, agenda, now, mk, check, live, saved, gap, proof }) {
     const u = { ...LIMITS, ...(limits ?? {}) }, out = [], day = mk.isToday ? "hoy" : `el ${weekday(mk.day)}`;
     const move = (k) => { const q = quotes[k]; return q?.p > 0 && q.prev > 0 && (!q.t || dateIn(q.t, q.zone ?? NY) >= mk.day) ? q.p / q.prev - 1 : null; };
     const add = (lvl, txt, k) => out.push({ lvl, txt, k });
@@ -387,7 +427,7 @@ globalThis.Mesa = (() => {
     }
     const kept = [];
     for (const k of new Set([...(val?.rows ?? []).map((r) => r.k), FX])) {
-      const q = quotes[k], d = doubt(k, q, check, saved);
+      const q = quotes[k], d = doubt(k, q, check, saved, evidence(k, proof, quotes, check));
       if (d) add("dato", `${nameOf(val, k)}: ${d}. Se usa ${q?.p > 0 ? `el precio de ${q.src === "sesión" ? "la última sesión" : q.src}` : "tu costo como estimación"}.`, k);
       else if (live && q.src === "sesión") kept.push(nameOf(val, k));
     }
@@ -455,6 +495,6 @@ globalThis.Mesa = (() => {
     return h < 36 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
   }
 
-  return { DAY, FX, FEE, NY, MX, PT, LIMITS, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
+  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
     standing, share, bands, attention, upcoming, stop, num, money, pct, prob, outOf, weekday, shortDate, clock, when, cap, ago, get zone() { return zone; }, set zone(z) { zone = z; } };
 })();

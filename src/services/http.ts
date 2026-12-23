@@ -1,4 +1,4 @@
-import { CACHE_MAX_CHARS, REPO_URL, REQUEST_TIMEOUT_MS, SEC_MAX_REQUESTS_PER_SECOND, VERSION } from "../constants.js";
+import { CACHE_MAX_CHARS, REQUEST_TIMEOUT_MS, SEC_MAX_REQUESTS_PER_SECOND, VERSION } from "../constants.js";
 
 export class HttpError extends Error {
   constructor(
@@ -14,7 +14,9 @@ export class HttpError extends Error {
 export type Host =
   | "data" | "www" | "efts" | "yahoo" | "treasury" | "fred" | "fredapi" | "worldbank"
   // market-signals-mcp sources
-  | "cboe" | "nasdaq" | "finra" | "fiscaldata" | "nyfed" | "kalshi" | "polymarket" | "cftc" | "cnn" | "forexfactory" | "fed" | "gdelt" | "banxico";
+  | "cboe" | "nasdaq" | "finra" | "fiscaldata" | "nyfed" | "kalshi" | "polymarket" | "cftc" | "cnn" | "forexfactory" | "fed" | "gdelt" | "banxico"
+  // apps/mesa: closes confirmed by the exchange or the central bank
+  | "ecb" | "bmv";
 
 const HOSTS: Record<Host, string> = {
   data: "https://data.sec.gov",
@@ -38,17 +40,20 @@ const HOSTS: Record<Host, string> = {
   fed: "https://www.federalreserve.gov",
   gdelt: "https://api.gdeltproject.org",
   banxico: "https://www.banxico.org.mx",
+  ecb: "https://www.ecb.europa.eu",
+  bmv: "https://www.bmv.com.mx",
 };
 
 /** Hosts that only answer browser-like clients. */
 const BROWSER_UA_HOSTS = new Set<Host>(["yahoo", "treasury", "cboe", "nasdaq", "cnn", "forexfactory", "finra", "fed"]);
 
-/** Descriptive client id; FRED's bot filter rejects generic ones such as "Mozilla/5.0" or Node's default. */
-const CLIENT_UA = `edgar-mcp-server/${VERSION} (+${REPO_URL})`;
+/** What the server calls itself. It never carries the owner's name, address or repository, which every request would give away.
+ * FRED's bot filter rejects bare names such as "Mozilla/5.0" or Node's default. */
+const CLIENT_UA = `market-data-client/${VERSION}`;
 
 function userAgent(host: Host): string {
   if (host === "data" || host === "www" || host === "efts") return secUserAgent();
-  if (BROWSER_UA_HOSTS.has(host)) return "Mozilla/5.0 (compatible; edgar-mcp-server)";
+  if (BROWSER_UA_HOSTS.has(host)) return "Mozilla/5.0 (compatible; market-data-client)";
   return CLIENT_UA;
 }
 

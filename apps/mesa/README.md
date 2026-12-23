@@ -14,14 +14,20 @@ task ids live in the app's own database. To find the app from any session, list 
 | `engine.js` | Every calculation: market clock, price sheet, account, simulator, alerts, Spanish formats. Tested by `test/mesa.test.mjs` |
 | `universo.json` | Symbols the app knows: Google ticker, Mexican (SIC) ticker, sector, proxies for short histories |
 | `hoja.py` | Writes the CSV that becomes the live price sheet (GOOGLEFINANCE formulas) in Google Drive |
-| `sync.py` | Computes risk, index odds, track record, series and closes; run by the analysis session |
+| `sync.py` | Computes risk, index odds, track record, series and closes, and compares every price between sources; run by the analysis session |
+| `entorno.mjs` | Gathers market gauges, headlines and official filings, each with its source and date |
 | `resumen.mjs` | Prints the account, risk, scenarios and alerts from the same documents and engine as the page |
 
 ## Where the numbers come from
 
 - **Live prices:** a Google Sheet with public tickers, read through the viewer's Google Drive connector every minute
   while the market is open. US prices have no delay, Mexico 20 minutes, Cboe indices about 15.
-- **Second source:** FMP's free plan, for the few symbols it covers and the dollar, every 15 minutes at most.
+- **Second live source:** FMP's free plan, for the few companies it covers, the S&P 500, the VIX and the dollar, every 20 minutes
+  at most, and the same share's price in Mexico (SIC) converted to dollars.
+- **No price rests on Yahoo alone.** `sync.py` compares each close (through the skill's `closes.mjs`) with Nasdaq, the Mexican
+  exchange, the Treasury, Banco de México, the ECB and the Fed; the page adds Google and FMP. The majority decides. Each symbol's
+  sheet lists who said what, and Cartera sums it up. The dollar and Cboe's indices come from official series, because Yahoo's
+  daily dollar is a day late and its VIX has wrong days. `--z` repeats the comparison over ten years.
 - **Fallback:** the prices saved by the last session (`cotiz`). Every screen says which one it is using and its hour.
 - **Day's change:** units held since the previous close × (price × dollar now − previous close × dollar at that close),
   plus what was bought or sold today at the price paid. The dollar at the close comes from `cierres`.
@@ -43,6 +49,9 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 | Document | Written by | Content |
 | --- | --- | --- |
 | `mercado/riesgo`, `pronosticos`, `historial`, `series` | `sync.py` | Volatilities and drifts (and `prueba`, the backtest of the current holdings), index odds, forecast log and score, one year of closes |
+| `mercado/fuentes` | `sync.py` | `q: {SYMBOL: [[date, close, {source: price}, {source: market price at that source's hour}?], the day before]}`, `historia` (the ten-year comparison), `fallas` |
+| `mercado/termometro`, `titulares` | `entorno.mjs` | Gauges with value, percentile, source and date; headlines and SEC filings by symbol |
+| `mercado/noticias` | session | `items: [{t, x: text in Spanish, k?: symbols, m: [{n: outlet, u: link}]}]`. Only facts with two outlets or an official source |
 | `mercado/agenda` | session | `items: [{t: ISO instant or f: date, n, nota?, k?: symbol(s), conf?: false}]` |
 | `mercado/ideas` | session | Cheap-stock filter: `titulo, nota, vence, filas[]` |
 | `data/users/me/cartera` | **the person, in the app** | `posiciones: [{k, n, q, c, g}], efectivo, tasa, act, desde`. A session changes it only when the person sends a newer portfolio in the chat |
@@ -59,10 +68,15 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 ```bash
 D=<a directory outside the repository>
 # 1. save cartera, operaciones and cierres from the database into $D (ArtifactData get, out_dir)
-python3 apps/mesa/sync.py --salida $D/sal --cartera $D/cartera.json --operaciones $D/operaciones.json --cierres $D/cierres.json
+python3 apps/mesa/sync.py --salida $D/sal --cartera $D/cartera.json --operaciones $D/operaciones.json --cierres $D/cierres.json --fuentes $D/fuentes.json
+node apps/mesa/entorno.mjs --salida $D/sal                # then read $D/sal/lectura.txt and write noticias.json
 node apps/mesa/resumen.mjs $D [--mover EF:SPY:10000]      # the same numbers the app shows, to write an alert or an answer
-# 2. write riesgo, pronosticos, historial, series (mercado) and cotiz, cierres (data/users/me) in one ArtifactData batch
+# 2. write riesgo, pronosticos, historial, series, fuentes, termometro, titulares, noticias (mercado) and cotiz, cierres
+#    (data/users/me) in one ArtifactData batch
 ```
+
+When `sync.py` prints `NO COINCIDEN`, get the close from a third source (EODHD's connector covers Mexico and Korea too), save it as
+`{"eodhd": {"SYMBOL": {"2026-12-22": 14.33}}}` and run it again with `--extra`. Do not write `cierres` for a day in dispute.
 
 The forecast log lives in `calibration/forecasts.jsonl`, and each session commits it to its own branch. `sync.py` joins the logs of
 every branch, so the app always shows them all. When it prints `REGISTRO atrasado`, copy the newest file into this branch
@@ -77,7 +91,7 @@ Pass `--cetes` with the last 28-day auction (Tuesdays, confirmed in two sources)
 earns in the simulator and in the app.
 
 `sync.py` accepts the files exactly as `ArtifactData` saves them. Add `--z` once a month to renew the simulator's
-history, and publish `z20.json` and `z125.json` again next to the page. The page itself is published with the
+history and the ten-year comparison between sources, and publish `z20.json` and `z125.json` again next to the page. The page itself is published with the
 `Artifact` tool: `index.html` plus `engine.js`, `app.js`, `universo.json` and the two history files; leave
 `capabilities` out to keep the declared ones.
 

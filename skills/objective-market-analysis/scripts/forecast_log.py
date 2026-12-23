@@ -9,9 +9,14 @@ Commands
   add      python3 forecast_log.py add --kind prob --symbol ^SOX --horizon 5 --op le --threshold -0.03 --prob 0.35 --claim "SOX cae ≥3% en 5 días"
            python3 forecast_log.py add --kind range --symbol ASML --horizon 1 --low 0.04 --high 0.09 --coverage 0.8 --claim "..."
            Add --start-date/--start-price for a past forecast, and --outcome/--realized to record one already resolved.
-  resolve  python3 forecast_log.py resolve        (fills outcomes whose horizon has passed, using Yahoo closes)
+  resolve  python3 forecast_log.py resolve        (fills outcomes whose horizon has passed, once two sources agree on the close)
+  verify   python3 forecast_log.py verify         (checks every graded forecast against a second source; --write saves the result)
   score    python3 forecast_log.py score          (Brier score, what it would be if the probabilities were exact,
                                                    calibration by bucket, range coverage, every miss)
+
+No forecast is graded on Yahoo's word alone: closes.mjs (needs Node and npm run build) brings Nasdaq, the Fed, the Mexican
+exchange and the central banks. A close that only one source has waits up to a week for another; one that they dispute waits for a
+person. Each graded row keeps its `sources`.
 
 Log: JSON lines; path from --log (default ./forecasts.jsonl). In the edgar-mcp-server repo use calibration/forecasts.jsonl and commit it.
 """
@@ -20,12 +25,15 @@ import argparse
 import json
 import os
 import random
+import subprocess
 import sys
+import tempfile
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 UA = "Mozilla/5.0 (objective-market-analysis)"
+CLOSES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "closes.mjs")
 
 
 def closes(sym, start):
@@ -37,11 +45,29 @@ def closes(sym, start):
     # While a session is open its daily bar holds the live price, not a close: leave it out.
     session = res["meta"].get("currentTradingPeriod", {}).get("regular", {})
     open_from = session.get("start") if datetime.now(timezone.utc).timestamp() < session.get("end", 0) else None
-    out = {}
-    for t, c in zip(res.get("timestamp") or [], res["indicators"]["quote"][0]["close"]):
+    ts, quote, out = res.get("timestamp") or [], res["indicators"]["quote"][0], {}
+    if sym.endswith("=X"):  # a currency's daily "close" is that of the day before: use the next bar's opening, the evening in New York
+        return [(datetime.fromtimestamp(t + 21600, tz=timezone.utc).date().isoformat(), float(o)) for t, o in zip(ts, quote["open"][1:]) if o]
+    off = res["meta"].get("gmtoffset", 0)
+    for t, c in zip(ts, quote["close"]):
         if c is not None and not (open_from and t >= open_from):
-            out[datetime.fromtimestamp(t, tz=timezone.utc).date().isoformat()] = float(c)
+            out[datetime.fromtimestamp(t + off, tz=timezone.utc).date().isoformat()] = float(c)
     return sorted(out.items())
+
+
+def every_source(symbols, since):
+    """{symbol: {date: {"c": close, "ok": [sources that agree], "no": [sources that do not], "s": {source: close}}}}; None if it cannot run."""
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            fn = os.path.join(tmp, "closes.json")
+            done = subprocess.run(["node", CLOSES, *sorted(symbols), "--since", since, "--json", fn], capture_output=True, text=True, timeout=240)
+            if not os.path.exists(fn):
+                raise OSError(done.stderr.strip()[-160:])
+            with open(fn) as f:
+                return json.load(f)["q"]
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        print(f"Sin segunda fuente: {str(e)[:160]}", file=sys.stderr)
+        return None
 
 
 def read(path):
@@ -93,22 +119,59 @@ def cmd_add(a):
 
 
 def cmd_resolve(a):
-    rows = read(a.log)
-    changed = 0
+    rows, due, px = read(a.log), [], {}
     for fc in rows:
-        if "outcome" in fc:
+        if "outcome" in fc or (date.today() - date.fromisoformat(fc["start_date"])).days < fc["horizon"]:
             continue
-        px = closes(fc["symbol"], fc["start_date"])
-        after = [(d, c) for d, c in px if d > fc["start_date"]]
-        if len(after) < fc["horizon"]:
+        k = (fc["symbol"], fc["start_date"])
+        px[k] = px[k] if k in px else closes(*k)
+        after = [(d, c) for d, c in px[k] if d > fc["start_date"]]
+        if len(after) >= fc["horizon"]:
+            due.append((fc, *after[fc["horizon"] - 1]))
+    seen = every_source({fc["symbol"] for fc, _, _ in due}, min(d for _, d, _ in due)) if due else {}
+    changed = waiting = 0
+    for fc, d, c in due:
+        x = (seen or {}).get(fc["symbol"], {}).get(d) or {"c": c, "ok": ["yahoo"], "no": []}
+        if len(x["ok"]) < 2 and (x["no"] or (date.today() - date.fromisoformat(d)).days < 7):
+            waiting += 1
+            print(f"- #{fc['id']} espera otra fuente ({fc['symbol']}, {d}): {'no coinciden ' + str(x['s']) if x['no'] else 'solo la tiene ' + x['ok'][0]}")
             continue
-        d, c = after[fc["horizon"] - 1]
-        fc["realized"] = c / fc["start_price"] - 1
+        fc["realized"] = x["c"] / fc["start_price"] - 1
         fc["outcome"] = judge(fc, fc["realized"])
-        fc["resolved"] = d
+        fc["resolved"], fc["sources"] = d, x["ok"]
         changed += 1
     write(a.log, rows)
-    print(f"Resueltos: {changed}. Pendientes: {sum(1 for r in rows if 'outcome' not in r)}.")
+    print(f"Resueltos: {changed}. Pendientes: {sum(1 for r in rows if 'outcome' not in r)}" + (f", {waiting} de ellos en espera de una segunda fuente." if waiting else "."))
+
+
+def cmd_verify(a):
+    """Recomputes every graded forecast with the close that the sources agree on, and says what would change."""
+    rows = read(a.log)
+    graded = [r for r in rows if "outcome" in r]
+    seen = every_source({r["symbol"] for r in graded}, min(r["start_date"] for r in graded)) if graded else {}
+    if seen is None:
+        return 1
+    two, moved, lone = 0, [], []
+    for r in graded:
+        days = seen.get(r["symbol"], {})
+        after = [d for d in sorted(days) if d > r["start_date"]]
+        due = after[r["horizon"] - 1] if len(after) >= r["horizon"] else None
+        x = days.get(due)
+        if not x or len(x["ok"]) < 2:
+            lone.append(r["id"])
+            continue
+        two += 1
+        now = x["c"] / r["start_price"] - 1
+        if abs(now - r["realized"]) > 0.0005:
+            moved.append(f"#{r['id']} {r['symbol']} {due}: {r['realized']:+.4f} → {now:+.4f}" + (f", el resultado cambia de {r['outcome']} a {judge(r, now)}" if judge(r, now) != r["outcome"] else ""))
+        r["sources"] = x["ok"]
+        if a.write:
+            r["realized"], r["outcome"], r["resolved"] = now, judge(r, now), due
+    print(f"Calificados: {len(graded)}. Con dos o más fuentes que coinciden: {two}. Sin segunda fuente: {lone or 'ninguno'}.")
+    print("\n".join(["Diferencias mayores a 0.05 puntos:", *moved]) if moved else "Ningún resultado cambia.")
+    if a.write:
+        write(a.log, rows)
+    return 0
 
 
 def cmd_score(a):
@@ -177,6 +240,8 @@ def main():
     ad.add_argument("--note")
     ad.add_argument("--ref", type=float, help="frecuencia histórica del evento (clim de calibrate.py), para medir habilidad")
     sub.add_parser("resolve")
+    ve = sub.add_parser("verify")
+    ve.add_argument("--write", action="store_true", help="guarda las fuentes y el resultado confirmado")
     sub.add_parser("score")
     a = ap.parse_args()
     if a.cmd == "add":
@@ -187,6 +252,8 @@ def main():
         cmd_add(a)
     elif a.cmd == "resolve":
         cmd_resolve(a)
+    elif a.cmd == "verify":
+        return cmd_verify(a)
     else:
         cmd_score(a)
 

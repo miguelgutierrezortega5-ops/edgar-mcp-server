@@ -1,7 +1,10 @@
 // Calculations of the Mesa app (apps/mesa/engine.js). Example data only: no real portfolio belongs in this repository.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { test } from "node:test";
+
+import { closeDate, instant, join, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
 
 await import("../apps/mesa/engine.js");
 const M = globalThis.Mesa;
@@ -192,6 +195,49 @@ test("numbers and dates in Spanish", () => {
   assert.equal(M.when({ f: "2027-01-26" }, now), "Martes 26 ene");
 });
 
+test("several sources: the majority decides, the official series rules volatility, the dollar is compared at its own hour", () => {
+  assert.deepEqual(settle("KO", { yahoo: 93.28, nasdaq: 93.28 }), { c: 93.28, ok: ["yahoo", "nasdaq"], no: [] });
+  assert.deepEqual(settle("KO", { yahoo: 95, nasdaq: 93.28, eodhd: 93.29 }), { c: 93.28, ok: ["nasdaq", "eodhd"], no: ["yahoo"] });
+  assert.deepEqual(settle("KO", { yahoo: 95, nasdaq: 93.28 }), { c: 95, ok: ["yahoo"], no: ["nasdaq"] }); // one against one: nobody is confirmed
+  assert.deepEqual(settle("^VIX", { yahoo: 20.37, fed: 17.76 }), { c: 17.76, ok: ["fed"], no: ["yahoo"] });
+  assert.deepEqual(settle("^VIX", { yahoo: 17.35 }), { c: 17.35, ok: ["yahoo"], no: [] });
+  // Frankfurt fixed 20.03 when the market was at 20.02 and it closed at 19.95: they agree; at 19.80 they would not
+  const s = { yahoo: 19.9534, banxico: 19.964, bce: 20.0315 };
+  assert.deepEqual(settle("MXN=X", s, { banxico: 19.9646, bce: 20.0241 }), { c: 19.9534, ok: ["yahoo", "banxico", "bce"], no: [] });
+  assert.deepEqual(settle("MXN=X", s, { banxico: 19.9646, bce: 19.8 }).no, ["bce"]);
+  assert.deepEqual(settle("MXN=X", { fed: 19.5 }), { c: 19.5, ok: ["fed"], no: [] });
+});
+
+test("several sources: dates, repeated closes and gaps", () => {
+  assert.equal(closeDate("Closed at Dec 22, 2026 4:00 PM ET"), "2026-12-22");
+  assert.equal(closeDate("Dec 2, 2026"), "2026-12-02");
+  assert.equal(closeDate("Dec 22, 2026 6:29 PM ET"), null); // after hours
+  assert.equal(new Date(instant("2026-12-22", 16, "America/New_York")).toISOString(), "2026-12-22T21:00:00.000Z");
+  assert.equal(new Date(instant("2026-07-14", 16, "America/New_York")).toISOString(), "2026-07-14T20:00:00.000Z");
+  assert.equal(new Date(instant("2026-07-14", 14, "Europe/Berlin")).toISOString(), "2026-07-14T12:00:00.000Z");
+  const { q, repeated } = join({ yahoo: { GLD: { "2026-04-17": 445.93, "2026-04-20": 442.09, "2026-04-21": 429.57 } }, nasdaq: { GLD: { "2026-04-17": 445.93, "2026-04-20": 445.93, "2026-04-21": 429.57 } } });
+  assert.deepEqual(q.GLD["2026-04-20"], { c: 442.09, ok: ["yahoo"], no: [], s: { yahoo: 442.09 } }); // Nasdaq repeated the day before
+  assert.deepEqual([repeated, q.GLD["2026-04-21"].ok.length], [["GLD 2026-04-20 nasdaq"], 2]);
+});
+
+test("who confirms a price: the session's sources, Google's close or previous close, FMP and the Mexican price", () => {
+  const doc = { q: { KO: [["2026-12-22", 93.28, { yahoo: 93.28, nasdaq: 93.28 }]], "MXN=X": [["2026-12-22", 19.9534, { yahoo: 19.9534, bce: 20.0315 }, { bce: 20.0241 }]], "^GSPC": [["2026-12-22", 7318.07, { yahoo: 7318.07 }]] } };
+  const g = (p, prev, t) => ({ KO: { p, prev, t: at(t), zone: M.NY, src: "Google" } }), names = (e) => e.list.filter((x) => x.ok).map((x) => x.src);
+  assert.deepEqual(names(M.evidence("KO", doc, g(93.28, 92.78, "2026-12-22T21:00:00Z"), {})), ["yahoo", "nasdaq", "google"]);
+  assert.deepEqual(names(M.evidence("KO", doc, g(94.5, 93.28, "2026-12-23T16:00:00Z"), {})), ["yahoo", "nasdaq", "google"]); // next day: its previous close
+  assert.equal(M.evidence("KO", doc, g(92.9, 92.78, "2026-12-22T18:00:00Z"), {}).list.length, 2); // a price of the session is not a close
+  assert.equal(M.evidence("KO", doc, g(94.5, 93.9, "2026-12-24T16:00:00Z"), {}).list.length, 2); // two days later it says nothing of that close
+  assert.equal(M.evidence("KO", doc, {}, { KO: { p: 93.3, t: at("2026-12-22T21:00:00Z") } }).n, 3);
+  assert.deepEqual([M.evidence("^GSPC", doc, {}, {}).n, M.evidence("MSFT", doc, {}, {})], [1, null]);
+  assert.equal(M.evidence("MXN=X", doc, {}, {}).n, 2);
+  const bad = M.evidence("KO", doc, g(97, 92.78, "2026-12-22T21:00:00Z"), {});
+  assert.match(M.doubt("KO", { p: 97, t: at("2026-12-22T21:00:00Z") }, {}, {}, bad), /Google da 97\.00 como cierre del 22 dic y otras 2 fuentes dan 93\.28/);
+  assert.match(M.doubt("^GSPC", { p: 7318 }, {}, {}, M.evidence("^GSPC", { q: { "^GSPC": [["2026-12-22", 7318.07, { yahoo: 7318.07, fed: 7250 }]] } }, {}, {})), /no coinciden/);
+  const q = { p: 93.4, t: at("2026-12-23T16:00:00Z"), sic: 1866, sicT: at("2026-12-23T15:45:00Z") }, live = M.liveProof("KO", q, { KO: { p: 93.41, t: at("2026-12-23T15:58:00Z") } }, 19.95);
+  assert.deepEqual(live.map((x) => [x.src, x.ok]), [["fmp", true], ["sic", true]]);
+  assert.deepEqual(M.liveProof("KO", { ...q, sicT: at("2026-12-22T19:00:00Z") }, {}, 19.95), []);
+});
+
 test("symbol list: every entry is usable by the sheet, the simulator and the page", () => {
   const u = JSON.parse(fs.readFileSync(new URL("../apps/mesa/universo.json", import.meta.url), "utf8")).simbolos;
   assert.ok(Object.keys(u).length >= 60);
@@ -199,4 +245,34 @@ test("symbol list: every entry is usable by the sheet, the simulator and the pag
     assert.ok(s.n && /^[A-Z]+:/.test(s.g), k);
     if (!["idx", "vol", "tasa", "ref", "fx"].includes(s.t)) assert.ok(s.gr, `${k} needs a sector`);
   }
+});
+
+test("sync.py: closes of an open session, a disputed close and the ten-year comparison", () => {
+  const code = `
+import sys, time
+from datetime import date
+sys.path.insert(0, "apps/mesa")
+import sync
+d = [date(2026, 12, x) for x in (17, 18, 21, 22)]
+raw = {x: (100.0 + i, 90.0 + i) for i, x in enumerate(d)}
+start = int(sync.datetime(2026, 12, 22, 14, 30, tzinfo=sync.timezone.utc).timestamp())
+sync.time.time = lambda: start + 3600
+assert sync.Sources.finished(raw, {"gmtoffset": -18000, "currentTradingPeriod": {"regular": {"start": start, "end": start + 23400}}}) == d[:3]
+sync.time.time = lambda: start + 30000
+assert sync.Sources.finished(raw, {"gmtoffset": -18000, "currentTradingPeriod": {"regular": {"start": start, "end": start + 23400}}}) == d
+s = sync.Sources({"KO": {}}, "")
+s.q = {"KO": {"2026-12-21": {"c": 50.0, "ok": ["nasdaq", "eodhd"], "no": ["yahoo"], "s": {}}, "2026-12-22": {"c": 103.0, "ok": ["yahoo"], "no": [], "s": {"yahoo": 103.0}}}}
+assert (s.agreed("KO", d[2]), s.agreed("KO", d[3]), s.agreed("PEP", d[3])) == (2, 1, 0)
+assert s.document("t")["q"]["KO"][0][:2] == ["2026-12-22", 103.0]
+days = [date(2026, 1, x) for x in range(1, 13)]
+def fake(fn, uni, syms, since, mine=None, extra=None):
+    other = {x.isoformat(): 100.0 for x in days}; other["2026-01-05"] = 110.0  # one wrong close
+    for x in days[8:]: other[x.isoformat()] = 200.0  # a spin-off that only one provider adjusts
+    return {"KO": {x: {"c": 100.0, "ok": [], "no": [], "s": {"yahoo": 100.0, "nasdaq": p}} for x, p in other.items()}}, {}
+sync.other_sources = fake
+r = sync.history_check(s, {"KO": {x: (100.0, 100.0) for x in days}}, {"KO": {}})
+assert (r["n"], r["malos"], r["ajustes"], r["lista"][0][:2]) == (12, 1, 1, ["KO", "2026-01-05"]), r
+print("ok")
+`;
+  assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");
 });

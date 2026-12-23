@@ -3,7 +3,7 @@
   data/users/me/cartera      the current portfolio, edited by the owner here: posiciones [{k symbol, n name, q units, c cost in MXN, g sector}], efectivo, act
   data/users/me/operaciones  the changes registered here, newest first
   data/users/me/cierres, cotiz, config, mesa, alertas, and buzon/pedidos/* with the questions left for a session
-  mercado/riesgo, pronosticos, historial, series, agenda, ideas
+  mercado/riesgo, pronosticos, historial, series, fuentes, termometro, noticias, titulares, agenda, ideas
 apps/mesa/README.md in the edgar-mcp-server repository says how each one is computed, updated and answered. -->
 <meta name="claude:search" content="Aplicación de celular para seguir una cartera de inversión y el mercado en vivo. Muestra cuánto vale la cuenta en pesos, qué la movió hoy, probabilidades de los índices, el historial de aciertos, una mesa de análisis a la que se le hacen preguntas y un simulador de cambios. Se parece a un tablero bursátil o a la app de una casa de bolsa, sin operar. Bloques planos en negro, esmeralda y rosa.">
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -130,6 +130,10 @@ td button.link{background:none;border:0;padding:0;font-weight:700;text-align:sta
 .key{display:inline-flex;align-items:center;gap:6px;margin-inline-end:16px;font-size:14px}
 .key u{width:14px;height:14px;border:3px solid var(--ink);border-radius:50%}.key i{width:14px;height:14px;border-radius:50%;background:var(--barg)}
 
+.gauge{position:relative;height:22px;margin-block:8px 4px}
+.gauge::before{content:"";position:absolute;left:0;right:0;top:8px;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--soft) 0 10%,var(--line) 10% 90%,var(--soft) 90%)}
+.gauge i{position:absolute;top:2px;width:18px;height:18px;margin-left:-9px;border-radius:50%;background:var(--ink);border:3px solid var(--bg)}
+
 /* controls */
 .btn{min-height:48px;padding:10px 18px;border-radius:6px;border:2px solid var(--ink);background:var(--ink);color:var(--bg);font-weight:700;font-size:16px;line-height:1.2}
 .btn.alt{background:transparent;color:var(--ink)}
@@ -137,6 +141,7 @@ td button.link{background:none;border:0;padding:0;font-weight:700;text-align:sta
 .btn:disabled{opacity:.45;cursor:default}
 .btns{display:flex;flex-wrap:wrap;gap:10px}
 .btn.wide{width:100%}
+.txt{background:none;border:0;padding:0;min-height:44px;text-decoration:underline;text-underline-offset:3px;font-weight:500}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;border:2px solid var(--ink);border-radius:6px;overflow:hidden}
 .seg button{min-height:46px;border:0;background:transparent;font-weight:700;font-size:15px;line-height:1.2;padding:4px 8px}
 .seg button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
@@ -215,10 +220,11 @@ dialog{margin:auto;border-radius:14px}
   </div></div>
   <div id="conecta" class="band block" hidden></div>
   <div class="band"><div class="wrap grid2 stack-l">
-    <div class="stack-s"><h2>Atención</h2><div id="atencion"><p class="soft">Reviso tus límites en cuanto lleguen los precios.</p></div></div>
+    <div class="stack-s"><h2>Atención</h2><div id="atencion"><p class="soft">Reviso tus límites en cuanto lleguen los precios.</p></div><div id="confirma"></div></div>
     <div class="stack-s"><h2 id="movioT">Qué movió tu cuenta hoy</h2><div id="movio"></div></div>
   </div></div>
   <div class="band block"><div class="wrap stack-s" id="mes"><h2>El próximo mes</h2><p class="soft">Calculando con 18 años de historia…</p></div></div>
+  <div class="band" id="noticiasB" hidden><div class="wrap stack-s"><h2>Noticias confirmadas</h2><div id="noticias"></div></div></div>
   <div class="band"><div class="wrap grid2 stack-l">
     <div class="stack-s"><h2>El mercado</h2><div id="mercado"></div></div>
     <div class="stack-l"><div class="stack-s"><h2>Último aviso</h2><div id="aviso"></div></div><div class="stack-s"><h2>Fechas que vienen</h2><div id="agenda"></div></div></div>
@@ -232,6 +238,7 @@ dialog{margin:auto;border-radius:14px}
     <div id="indices"><p class="soft">Esperando los pronósticos guardados.</p></div>
   </div></div>
   <div class="band block"><div class="wrap stack-s" id="escenarios"><h2>Tu cuenta en cada escenario</h2></div></div>
+  <div class="band" id="termoB" hidden><div class="wrap stack-s" id="termo"></div></div>
   <div class="band"><div class="wrap grid2 stack-l">
     <div class="stack-l"><div class="stack-s" id="record"><h2>Qué tan buenos han sido</h2></div><div class="stack-s" id="prueba"></div></div>
     <div class="stack-s" id="lista"><h2>Pronósticos registrados</h2></div>

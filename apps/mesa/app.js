@@ -97,13 +97,15 @@ function whySample(e) {
 
 // ---------- Live prices ----------
 const feed = { busy: false, timer: 0, fails: 0, last: 0, checked: 0 };
-const QUOTA = 15 * 60e3; // one round of second-source calls per quarter of an hour, across visits
+const QUOTA = 20 * 60e3; // one round of second-source calls every twenty minutes, across visits
 
 /** Reads a tool with a limit, so that a lost answer does not leave the refresh button turning. */
 function readTool(server, tool, input) {
   const c = new AbortController(), t = setTimeout(() => c.abort(), 60e3);
   return S.mcp.callTool(server, tool, input, { cache: false, signal: c.signal }).finally(() => clearTimeout(t));
 }
+
+const link = (u, t) => (/^https:\/\//.test(u ?? "") ? h`<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>` : t);
 
 /** Finds the exported sheet in whatever shape the connector returns it: text, base64, an attached resource or a table. */
 function sheetText(result) {
@@ -163,9 +165,10 @@ function plan() {
 /** The first object with a price inside an answer, however it is wrapped. */
 const priced = (x, depth = 0) => (!x || typeof x !== "object" || depth > 5 ? null : x.price > 0 ? x : Object.values(x).reduce((f, y) => f ?? priced(y, depth + 1), null));
 
-/** Second source: FMP's free plan covers a few large companies and the dollar. Its daily quota allows a check every 15 minutes. */
+/** Second live source: FMP's free plan covers a few large companies, the S&P 500, the VIX and the dollar. Its daily quota (250)
+ * allows a round every 20 minutes. */
 async function verify(force) {
-  const held = new Set(S.docs.cartera?.posiciones.map((p) => p.k)), list = (S.docs.config?.fmp ?? []).filter((k) => held.has(k));
+  const wanted = new Set([...(S.docs.cartera?.posiciones.map((p) => p.k) ?? []), ...BOARD]), list = (S.docs.config?.fmp ?? []).filter((k) => wanted.has(k));
   if (!feed.checked) { const past = store.get("fmp", null); if (past && Date.now() - past.t < QUOTA) { feed.checked = past.t; Object.assign(S.check, past.check); update(); } }
   if (!S.mcp || S.err.fmpOff || (!force && feed.checked && (!S.mk?.open || Date.now() - feed.checked < QUOTA))) return;
   feed.checked = Date.now();
@@ -198,6 +201,13 @@ function compute() {
   S.gap = prior && M.sessionsBetween(prior.d, mk.day) === 1 ? M.mismatch(S.val, prior, S.docs.operaciones?.items) : null;
   S.amounts = {};
   for (const r of S.val?.rows ?? []) S.amounts[r.k] = (S.amounts[r.k] ?? 0) + r.v;
+}
+/** Who confirms the last close of a symbol: the session's check plus what this page reads. */
+const proof = (k) => M.evidence(k, S.docs.fuentes, S.live?.quotes ?? {}, S.check);
+/** How many positions have two or more sources that agree, and which do not. */
+function confirmed() {
+  const ev = (S.val?.rows ?? []).map((r) => [r, proof(r.k)]), days = ev.map((x) => x[1]?.d).filter(Boolean).sort();
+  return { n: ev.filter(([, e]) => e?.n > 1).length, of: ev.length, d: days.at(-1), alone: ev.filter(([, e]) => !(e?.n > 1)).map(([r]) => r.n) };
 }
 const dayWord = () => (S.mk.isToday ? "hoy" : `el ${M.weekday(S.mk.day)} ${M.shortDate(S.mk.day)}`);
 function simFor(H) {
@@ -306,11 +316,24 @@ function connection() {
 
 function watch() {
   if (!S.val) return;
-  const list = M.attention({ val: S.val, quotes: S.quotes, limits: S.docs.config?.umbrales, agenda: S.docs.agenda, now: S.now, mk: S.mk, check: S.check, live: Boolean(S.live && !S.err.hoja), saved: S.saved, gap: S.gap });
+  const list = M.attention({ val: S.val, quotes: S.quotes, limits: S.docs.config?.umbrales, agenda: S.docs.agenda, now: S.now, mk: S.mk, check: S.check, live: Boolean(S.live && !S.err.hoja), saved: S.saved, gap: S.gap, proof: S.docs.fuentes });
   const label = { urgente: "Límite cruzado", dato: "Dato por confirmar", fecha: "En las próximas 48 horas" };
   const text = (t) => (S.hide ? t.replace(/[+−]?\u2060?\$[\d,]+/g, "$•••") : t);
   draw("atencion", list.length ? h`<ul class="list">${list.map((a) => h`<li class="att ${a.lvl}">${icon[a.lvl]}<div><b>${label[a.lvl]}</b><span>${text(a.txt)}</span></div></li>`)}</ul>`
     : h`<p>Ningún precio cruza tus límites y no hay fechas en 48 horas.</p>`);
+  const c = confirmed();
+  draw("confirma", c.d && c.of ? h`<p class="small soft">${c.n === c.of ? `Dos o más fuentes coinciden en tus ${c.of} precios` : `Dos o más fuentes coinciden en ${c.n} de tus ${c.of} precios`}, al cierre del ${M.shortDate(c.d)}.${c.alone.length ? ` Sin confirmar: ${c.alone.slice(0, 4).join(", ")}.` : ""}</p><button class="txt small" type="button" data-do="verFuentes">Ver las fuentes</button>` : "");
+}
+
+/** What two or more outlets, or an official source, say. A session writes it; the headlines of each symbol are in its sheet. */
+function news() {
+  const d = S.docs.noticias, list = d?.items ?? [];
+  $("noticiasB").hidden = !list.length;
+  if (!list.length) return;
+  const n = S.show.noticias ? list.length : 4;
+  draw("noticias", h`<p class="small soft">Solo lo que publican dos o más medios, o una fuente oficial. Revisadas ${low(d.t)}.</p>
+    <ul class="list" style="margin-top:12px">${list.slice(0, n).map((x) => h`<li><p>${x.x}${[].concat(x.k ?? []).some((k) => S.amounts[k]) ? h` <span class="tag">te toca</span>` : ""}</p><p class="small soft" style="margin-top:4px">${(x.m ?? []).map((m, i) => h`${i ? ", " : ""}${link(m.u, m.n)}`)}${x.t ? h`. ${M.when({ t: x.t }, S.now)}` : ""}</p></li>`)}</ul>
+    ${list.length > 4 ? h`<button class="btn alt wide" type="button" data-do="noticias" style="margin-top:12px">${S.show.noticias ? "Ver menos noticias" : `Ver las ${list.length} noticias`}</button>` : ""}`);
 }
 
 function movers() {
@@ -382,6 +405,20 @@ function calendar() {
 }
 
 // ---------- Pronóstico ----------
+/** Market gauges against their own history. The ones at an extreme go first: a reading in the middle says little. */
+function gauges() {
+  const d = S.docs.termometro, far = (x) => x.q !== null && (x.q >= 0.9 || x.q <= 0.1);
+  $("termoB").hidden = !d?.items?.length;
+  if (!d?.items?.length) return;
+  const list = [...d.items.filter(far), ...d.items.filter((x) => !far(x))], n = S.show.termo ? list.length : 5;
+  const place = (x) => { const p = Math.round(x.q * 100); return p >= 50 ? `Más alto que en ${Math.min(99, p)} de cada 100 ${x.base}` : `Más bajo que en ${Math.min(99, 100 - p)} de cada 100 ${x.base}`; };
+  draw("termo", h`<h2>Termómetro del mercado</h2><p class="soft">Cada lectura contra su propia historia. En los extremos dice algo; en medio, poco.</p>
+    <ul class="list">${list.slice(0, n).map((x) => h`<li><div class="row"><h3>${x.n}</h3><b style="flex:none">${x.v}</b></div>
+      ${x.q === null ? "" : h`<div class="gauge" role="img" aria-label="${place(x)}"><i style="left:${(x.q * 100).toFixed(1)}%"></i></div>`}
+      <p class="small">${x.x}</p><p class="small soft">${x.q === null ? "" : h`${far(x) ? h`<b>Extremo.</b> ` : ""}${place(x)}. `}${x.s}, ${M.shortDate(x.d)}.</p></li>`)}</ul>
+    ${list.length > 5 ? h`<button class="btn alt wide" type="button" data-do="termo" style="margin-top:12px">${S.show.termo ? "Ver menos indicadores" : `Ver los ${list.length} indicadores`}</button>` : ""}`);
+}
+
 const dueOf = (H) => S.docs.riesgo?.h?.[H]?.vence ?? S.docs.pronosticos?.indices.find((x) => String(x.h) === H)?.vence;
 const segment = (id, action, cur) => draw(id, [["20", "1 mes"], ["125", "6 meses"]].map(([H, l]) => h`<button type="button" data-do="${action}" data-h="${H}" aria-pressed="${H === cur}">${l}${dueOf(H) ? ` (${M.shortDate(dueOf(H))})` : ""}</button>`));
 const BINS = ["−10% o peor", "−10 a −5%", "−5 a 0%", "0 a +5%", "+5 a +10%", "+10% o mejor"], CLS = ["l3", "l2", "l1", "g1", "g2", "g3"];
@@ -427,7 +464,8 @@ function record() {
     <h3 style="margin-top:20px">Lo que dijimos contra lo que pasó</h3>
     <p style="margin-top:6px"><span class="key"><u></u>dijimos</span><span class="key"><i></i>pasó</span></p>
     <div class="cal">${r.cal.map((c) => h`<div class="r"><span><b>${c.b}</b><br><span class="soft">${c.n} casos</span></span><div><div class="ax" role="img" aria-label="Dijimos ${M.prob(c.dicho)}, pasó ${M.prob(c.real)}"><u style="left:${(c.dicho * 100).toFixed(1)}%"></u><i style="left:${(c.real * 100).toFixed(1)}%"></i></div><span class="soft">dijimos ${M.prob(c.dicho)}, pasó ${c.real === 0 ? "0%" : c.real === 1 ? "100%" : M.prob(c.real)}</span></div></div>`)}</div>
-    <p class="small soft" style="margin-top:12px">Dirección (sube o baja): ${M.num(r.direccion[0], 3)} en ${r.direccion[1]}. Tamaño (cae 5%, sube 10%…): ${M.num(r.magnitud[0], 3)} en ${r.magnitud[1]}.${r.nr ? ` Rangos: ${Math.round(r.aciertos_rango * r.nr)} de ${r.nr} acertados.` : ""}</p>`);
+    ${r.dobles ? h`<p class="small soft" style="margin-top:12px">${r.dobles === r.n + r.nr ? `Los ${r.dobles} se calificaron` : `${r.dobles} de ${r.n + r.nr} se calificaron`} con un cierre en el que coinciden dos o más fuentes.</p>` : ""}
+    <p class="small soft" style="margin-top:8px">Dirección (sube o baja): ${M.num(r.direccion[0], 3)} en ${r.direccion[1]}. Tamaño (cae 5%, sube 10%…): ${M.num(r.magnitud[0], 3)} en ${r.magnitud[1]}.${r.nr ? ` Rangos: ${Math.round(r.aciertos_rango * r.nr)} de ${r.nr} acertados.` : ""}</p>`);
 }
 
 /** The simulator against the past, with today's holdings. sync.py repeats the test in every session. */
@@ -468,7 +506,7 @@ function asks() {
   draw("ejemplos", EXAMPLES.map((q) => h`<button class="chip" type="button" data-do="ejemplo" data-q="${q}">${q}</button>`));
   const state = (x) => (x.r ? `Contestada ${low(x.tr ?? x.t)}` : x.estado === "en análisis" ? "La sesión la está analizando" : x.estado === "guardado" ? "Guardada: se contesta en la próxima revisión, 9:40 AM o 10:40 PM" : "Enviada a la sesión");
   const live = S.quick ? h`<div class="ans"><p><b>${S.quick.q}</b></p><div class="md" style="margin-top:8px">${S.quick.err ? h`<p class="err">${S.quick.err}</p>` : S.quick.text ? md(S.quick.text) : h`<p class="soft">${S.quick.step ?? "Pensando…"}</p>`}</div>${S.quick.ctl ? h`<button class="btn alt" type="button" data-do="parar" style="margin-top:12px">Detener</button>` : ""}</div>` : "";
-  draw("respuestas", [live, S.asks.map((x) => h`<div class="ans"><p><b>${x.q}</b></p><p class="small soft">${x.tipo === "completo" ? "Análisis completo" : "Respuesta rápida"}. ${state(x)}</p>${x.r ? fold(`r${x.id}`, "Respuesta", h`<div class="md">${S.hide ? "Importes ocultos." : md(x.r)}</div>`, { open: x === S.asks[0] }) : ""}<button class="link small soft" type="button" data-do="borrarP" data-id="${x.id}" style="background:none;border:0;padding:0;min-height:36px;text-decoration:underline">Borrar</button></div>`)]);
+  draw("respuestas", [live, S.asks.map((x) => h`<div class="ans"><p><b>${x.q}</b></p><p class="small soft">${x.tipo === "completo" ? "Análisis completo" : "Respuesta rápida"}. ${state(x)}</p>${x.r ? fold(`r${x.id}`, "Respuesta", h`<div class="md">${S.hide ? "Importes ocultos." : md(x.r)}</div>`, { open: x === S.asks[0] }) : ""}<button class="txt small soft" type="button" data-do="borrarP" data-id="${x.id}" >Borrar</button></div>`)]);
 }
 
 function meeting() {
@@ -605,17 +643,25 @@ function limits() {
 
 function sources() {
   const t = (x) => (x ? M.when({ t: typeof x === "number" ? new Date(x).toISOString() : x }, S.now) : "sin dato"), n = Object.values(S.live?.quotes ?? {}).filter((q) => q.p > 0).length;
-  const match = Object.entries(S.check).filter(([k, c]) => S.quotes[k]?.p > 0 && S.quotes[k].t && Math.abs(c.t - S.quotes[k].t) < 20 * 60e3).map(([k, c]) => S.quotes[k].p / c.p - 1), worst = match.length ? Math.max(...match.map(Math.abs)) : null;
+  const doc = S.docs.fuentes, all = Object.keys(doc?.q ?? {}).map((k) => [k, proof(k)]).filter((x) => x[1]), two = all.filter(([, e]) => e.n > 1).length, against = all.filter(([, e]) => e.n < e.list.length), days = all.map((x) => x[1].d).sort(), hist = doc?.historia;
+  const now = (S.val?.rows ?? []).map((r) => [r.k, M.liveProof(r.k, r.quote, S.check, S.val.fx)]).concat([[M.FX, M.liveProof(M.FX, S.quotes[M.FX], S.check, null)]]), gaps = (src) => now.flatMap(([, l]) => l.filter((x) => x.src === src).map((x) => Math.abs(x.gap)));
+  const [fmp, sic] = [gaps("fmp"), gaps("sic")], said = [[fmp, "con FMP"], [sic, "con su precio en México"]].filter((x) => x[0].length).map(([g, l]) => `${g.length} ${l}, diferencia máxima ${M.pct(Math.max(...g), 2, false)}`);
   const row = (a, b, bad) => h`<tr><td>${a}</td><td class="${bad ? "loss" : ""}" style="max-width:190px">${b}</td></tr>`;
+  const per = {};
+  for (const [, e] of all) for (const x of e.list) { const p = (per[x.src] ??= { n: 0, ok: 0, gap: 0 }); p.n++; p.ok += x.ok; if (x.ok) p.gap = Math.max(p.gap, Math.abs(x.p / (x.at ?? e.c) - 1)); }
   draw("fuentes", h`<table><tbody>
     ${row(h`Precios en vivo <small>Google Finance, por tu hoja en Drive</small>`, S.err.hoja ? why(DRIVE, S.err.hoja) : S.live ? `${n} precios, ${M.ago(S.live.at, S.now)}` : "Conectando…", S.err.hoja)}
-    ${row(h`Segunda fuente <small>FMP, plan gratuito</small>`, S.err.fmp && !match.length ? why(FMP, S.err.fmp) : worst === null ? (feed.checked ? "Sin hora comparable ahora" : "Sin revisar todavía") : `${match.length} comparados, diferencia máxima ${M.pct(worst, 2, false)}`)}
-    ${row(h`Precios guardados <small>Yahoo, última sesión</small>`, t(S.docs.cotiz?.t))}
+    ${row(h`Confirmación en vivo <small>FMP y el precio en México (SIC)</small>`, said.length ? h`${said.map((x) => h`${x}<br>`)}` : S.err.fmp ? why(FMP, S.err.fmp) : "Sin precios de la misma hora para comparar")}
+    ${doc ? row(h`Cierre del ${M.shortDate(days.at(-1) ?? doc.t.slice(0, 10))} <small>Bolsas, bancos centrales y proveedores</small>`, `${two} de ${all.length} precios con dos o más fuentes que coinciden${against.length ? `; en ${against.length} alguna no coincide` : ""}`, against.some(([, e]) => e.n < 2)) : ""}
+    ${hist ? row(h`Historia de 10 años <small>Yahoo contra Nasdaq y la Reserva Federal</small>`, `${M.num(hist.n)} cierres comparados, ${hist.malos} distintos`) : ""}
+    ${row(h`Precios guardados <small>Los de la última revisión, ya confirmados</small>`, t(S.docs.cotiz?.t))}
     ${row(h`Riesgo y simulador <small>Historia desde 2008 y opciones</small>`, t(S.docs.riesgo?.t))}
     ${row(h`Pronósticos de índices`, t(S.docs.pronosticos?.t))}
     ${row(h`Tu cartera <small>${S.docs.cartera?.origen === "app" ? "Registrada aquí" : `Tomada de ${S.docs.cartera?.origen ?? "–"}`}</small>`, t(S.docs.cartera?.act))}
     ${row(h`Pedidos a la sesión <small>Despiertan a Claude para un análisis completo</small>`, S.err.sesion ? why(SESSION, S.err.sesion) : S.rang ? `Enviado, ${M.ago(S.rang, S.now)}` : S.docs.config?.despertador ? "Listo para usarse" : "Sin configurar", S.err.sesion)}
     ${row(h`Avisos al teléfono <small>Los manda la sesión de Claude</small>`, S.docs.alertas?.items?.[0] ? `Último: ${low(S.docs.alertas.items[0].t)}` : "9:40 AM y 10:40 PM")}</tbody></table>
+    ${all.length ? fold("porFuente", "Qué dice cada fuente del último cierre", h`<table style="margin-bottom:10px"><thead><tr><th>Fuente</th><th>Precios</th><th>Coinciden</th><th>Mayor diferencia</th></tr></thead><tbody>${Object.entries(per).sort((a, b) => b[1].n - a[1].n).map(([src, p]) => h`<tr><td>${M.SOURCES[src] ?? src}</td><td>${p.n}</td><td class="${p.ok < p.n ? "loss" : ""}">${p.ok}</td><td>${M.pct(p.gap, 2, false)}</td></tr>`)}</tbody></table>
+      <p class="small soft" style="padding-bottom:12px">Coinciden si se separan menos de 0.3%. Manda la mayoría; en volatilidad manda el dato oficial. Los bancos centrales fijan el dólar a otra hora y se comparan con el mercado a esa misma hora.${against.length ? ` No coinciden todas en: ${against.slice(0, 6).map(([k]) => nameOf(k)).join(", ")}.` : ""}</p>`) : ""}
     <p class="small soft" style="margin-top:10px">EE. UU. llega sin retraso, México con 20 minutos y el VIX con unos 15. La aplicación se actualiza cada minuto mientras está abierta.</p>
     <div class="btns" style="margin-top:12px"><button class="btn alt" type="button" data-do="permitir">Probar conexiones</button></div>`);
   const ops = S.docs.operaciones?.items ?? [];
@@ -623,8 +669,8 @@ function sources() {
 }
 
 const VIEW = {
-  hoy: [hero, connection, watch, movers, month, board, notice, calendar],
-  pronostico: [odds, scenarios, record, backtest, forecasts],
+  hoy: [hero, connection, watch, movers, month, news, board, notice, calendar],
+  pronostico: [odds, gauges, scenarios, record, backtest, forecasts],
   mesa: [asks, meeting, ideas],
   simular: [simulator],
   cartera: [portfolio, reconcile, limits, sources],
@@ -634,6 +680,28 @@ const VIEW = {
 function outlook(k, H) {
   const x = S.docs.pronosticos?.indices.find((i) => i.k === k && String(i.h) === H), l = S.docs.riesgo?.h?.[H]?.local?.[k];
   return x?.p5 !== undefined ? { bajo: x.p["0"].p, p5: x.p5, p50: x.p50, p95: x.p95, vence: x.vence, base: x.base } : l ? { ...l, vence: S.docs.riesgo.h[H].vence } : null;
+}
+
+/** The sources behind a price: now, and at the last close that a session checked. */
+function proofs(k) {
+  const q = S.quotes[k], e = proof(k), live = M.liveProof(k, q, S.check, S.val?.fx), dec = (p) => (p >= 10000 ? 0 : k === M.FX || k === "^TNX" ? 3 : 2);
+  if (!e && !live.length) return "";
+  const row = (src, p, gap, ok, note) => h`<tr><td>${M.SOURCES[src] ?? src}${note ? h`<small>${note}</small>` : ""}</td><td>${M.num(p, dec(p))}</td><td class="${ok ? "" : "loss"}">${Math.abs(gap) < 0.00005 ? "igual" : M.pct(gap, 2)}</td></tr>`;
+  const verdict = !e ? "" : e.n > 1 && e.n === e.list.length ? `${e.n} fuentes coinciden en el cierre del ${M.shortDate(e.d)}.` : e.n > 1 ? `${e.n} de ${e.list.length} fuentes coinciden en el cierre del ${M.shortDate(e.d)}.` : e.list.length > 1 ? `Las fuentes no coinciden en el cierre del ${M.shortDate(e.d)}.` : `El cierre del ${M.shortDate(e.d)} tiene una sola fuente por ahora.`;
+  const before = e && e.n < 2 ? S.docs.fuentes.q[k][1] : null; // the Fed's copies arrive a day later
+  return h`<div><h3>Quién confirma el precio</h3>${verdict ? h`<p class="${e.n > 1 ? "" : "err"}" style="margin-top:4px">${verdict}</p>` : ""}
+    <table style="margin-top:8px"><thead><tr><th>Fuente</th><th>Precio</th><th>Diferencia</th></tr></thead><tbody>
+    ${live.map((x) => row(x.src, x.p, x.gap, x.ok, `${M.clock(x.t)}, contra el precio de Google${x.src === "sic" ? " y ya en dólares" : ""}`))}
+    ${(e?.list ?? []).map((x) => row(x.src, x.p, x.p / (x.at ?? e.c) - 1, x.ok, x.at ? `a otra hora, cuando el mercado daba ${M.num(x.at, dec(x.at))}` : null))}</tbody></table>
+    ${before && Object.keys(before[2]).length > 1 ? h`<p class="small soft" style="margin-top:8px">El del ${M.shortDate(before[0])} (${M.num(before[1], 2)}) sí lo confirman ${Object.keys(before[2]).map((x) => M.SOURCES[x] ?? x).join(" y ")}.</p>` : ""}</div>`;
+}
+/** Headlines and official filings of a symbol, gathered by the last session. */
+function stories(k) {
+  const d = S.titulares, news = d?.k?.[k] ?? [], sec = d?.sec?.[k] ?? [], outlets = new Set(news.map((x) => x[1])).size;
+  if (!d || (!news.length && !sec.length)) return "";
+  return h`<div><h3>Noticias y reportes oficiales</h3><p class="small soft">${news.length ? `${outlets === 1 ? "Un solo medio: tómalo como no confirmado" : `${outlets} medios distintos`}. ` : ""}Reunidas ${low(d.t)}.</p><ul class="list small" style="margin-top:8px">
+    ${sec.slice(0, 3).map((x) => h`<li>${link(x[3], M.cap(x[2]))} <span class="tag">oficial</span><br><span class="soft">${x[0]} ante la SEC, ${M.shortDate(x[1])}</span></li>`)}
+    ${news.slice(0, 5).map((x) => h`<li>${link(x[2], x[0])}<br><span class="soft">${x[1]}${x[3] ? `, ${low(x[3])}` : ""}${x[4] === "en" ? ", en inglés" : ""}</span></li>`)}</ul></div>`;
 }
 
 // ---------- Sheets (dialogs) ----------
@@ -651,14 +719,14 @@ async function detail(k) {
   const mine = (S.detail = {}); // another sheet may open while the history loads
   const q = S.quotes[k], u = S.uni[k] ?? {}, r = S.val?.rows.find((x) => x.k === k), usd = M.isUsd(k) && !k.startsWith("^") && !k.endsWith(".KS") && k !== M.FX;
   const cur = k.startsWith("^") || k === M.FX ? "" : k.endsWith(".MX") ? " MXN" : k.endsWith(".KS") ? " wones" : " USD", dec = 2;
-  const prev = k === M.FX ? S.fxPrev ?? q?.prev : q?.prev, ch = q?.p > 0 && prev > 0 ? q.p / prev - 1 : null, c = S.check[k], bad = M.doubt(k, q, S.check, S.saved);
+  const prev = k === M.FX ? S.fxPrev ?? q?.prev : q?.prev, ch = q?.p > 0 && prev > 0 ? q.p / prev - 1 : null, bad = M.doubt(k, q, S.check, S.saved, proof(k));
   const risk = (H) => { const x = outlook(k, H), b = x?.base ?? q?.p; return x && q?.p > 0 ? h`<tr><td>${H === "20" ? "En 1 mes" : "En 6 meses"} <small>al ${M.shortDate(x.vence)}</small></td><td>${M.prob(x.bajo)}</td><td>${M.num(b * (1 + x.p5), b >= 1000 ? 0 : 2)}<small>${M.pct(x.p5, 0)}</small></td><td>${M.num(b * (1 + x.p95), b >= 1000 ? 0 : 2)}<small>${M.pct(x.p95, 0)}</small></td></tr>` : ""; };
   const sim = simFor("20"), tail = r && sim ? sim.tails(S.amounts, S.val.cash)[k] : null, ev = (S.docs.agenda?.items ?? []).filter((e) => about(e).includes(k) && M.upcoming({ items: [e] }, S.now).length)[0];
   const logged = (S.docs.historial?.items ?? []).filter((x) => x.k === k && x.o === undefined).slice(0, 4), news = S.sample !== null && k !== "^VIX";
   sheet(nameOf(k), h`<div class="stack">
     <div><p class="soft small">${short(k)}${u.g ? `, ${u.g.split(":")[0]}` : ""}</p><p style="font-size:40px;font-weight:800;letter-spacing:-.035em;line-height:1.1">${q?.p > 0 ? M.num(q.p, dec) : "Sin precio"}<span style="font-size:16px;font-weight:500;letter-spacing:0">${cur}</span></p>
       <p class="${tone(ch)}"><b>${M.pct(ch, 2)}</b> ${q?.t && M.dateIn(q.t, q.zone ?? M.NY) === S.mk.day ? dayWord() : q?.t ? `el ${M.weekday(M.dateIn(q.t, q.zone ?? M.NY))}` : ""}</p>
-      <p class="small soft">${q?.src === "sesión" ? "Yahoo, guardado por la última sesión" : "Google Finance"}, ${q?.t ? low(q.t) : "sin hora"}${q?.lag >= 10 ? `, con ${q.lag} min de retraso` : ""}.${c ? ` FMP da ${M.num(c.p, 2)} (${M.clock(c.t)}).` : ""}</p>
+      <p class="small soft">${q?.src === "sesión" ? "Guardado por la última sesión" : "Google Finance"}, ${q?.t ? low(q.t) : "sin hora"}${q?.lag >= 10 ? `, con ${q.lag} min de retraso` : ""}.${proof(k)?.n > 1 ? ` ${proof(k).n} fuentes confirman el cierre del ${M.shortDate(proof(k).d)}.` : ""}</p>
       ${bad ? h`<p class="err small">Ojo: ${bad}.</p>` : ""}</div>
     <div><div class="spark" id="serie"></div><p class="small soft" id="serieTxt">Cargando el último año…</p></div>
     ${r ? h`<div><h3>Tu posición</h3><table style="margin-top:8px"><tbody>
@@ -669,14 +737,15 @@ async function detail(k) {
       ${q?.sic > 0 ? h`<tr><td>Precio en el SIC <small>${M.when({ t: new Date(q.sicT ?? S.now).toISOString() }, S.now)}</small></td><td>${M.money(q.sic, false, 2)}<small>Nueva York equivale a ${M.money(q.p * (usd ? S.val.fx : 1), false, 2)}</small></td></tr>` : ""}
       ${tail ? h`<tr><td>En el 5% peor de tu mes</td><td class="${tone(tail.worst)}">${cash$(tail.worst, true)}</td></tr><tr><td>En el 5% mejor de tu mes</td><td class="${tone(tail.best)}">${cash$(tail.best, true)}</td></tr>` : ""}</tbody></table></div>` : ""}
     ${outlook(k, "20") ? h`<div><h3>Qué tan probable es</h3><table style="margin-top:8px"><thead><tr><th>Plazo</th><th>Termina abajo</th><th>1 de cada 20: este o peor</th><th>1 de cada 20: este o mejor</th></tr></thead><tbody>${risk("20")}${risk("125")}</tbody></table><p class="small soft">${outlook(k, "20").base ? `Estimación desde ${M.num(outlook(k, "20").base, 0)}, la misma de la pestaña Pronóstico.` : `Estimación con la misma ganancia esperada para todas las acciones.${usd ? " Es el precio en dólares: en pesos también cuenta el tipo de cambio." : ""}`}</p></div>` : ""}
+    ${proofs(k)}
     ${ev ? h`<div><h3>Próxima fecha</h3><p>${M.when(ev, S.now)}: ${M.stop(ev.n)}${ev.conf === false ? " Fecha estimada." : ""}</p></div>` : ""}
     ${logged.length ? h`<div><h3>Pronósticos registrados</h3><ul class="list small">${logged.map((x) => { const l = M.standing(x, S.quotes); return h`<li>${x.c}<br><span class="soft">${x.p !== undefined ? M.prob(x.p) : "rango"}; ${l ? `va ${M.pct(l.ret)}` : "sin precio"}; vence ${M.shortDate(x.v)}</span></li>`; })}</ul></div>` : ""}
+    <div id="historias" hidden></div>
     ${news ? h`<div><button class="btn wide" type="button" data-do="porque" data-k="${k}">¿Por qué se mueve hoy?</button><div id="porque" class="md" style="margin-top:12px"></div></div>` : ""}
     ${r ? h`<div class="btns"><button class="btn alt" type="button" data-do="compra" data-k="${k}">Registrar compra</button><button class="btn alt" type="button" data-do="venta" data-k="${k}">Registrar venta</button><button class="btn alt" type="button" data-do="simVenta" data-k="${k}">Simular venta</button><button class="btn alt" type="button" data-do="corregir" data-k="${k}">Corregir</button></div>` : ""}</div>`);
-  if (!S.series && S.db) {
-    S.seriesLoad ??= S.db.doc("mercado/series").get().then((d) => { S.series = d.exists ? d.data() : null; }).catch(() => {}).finally(() => { S.seriesLoad = null; });
-    await S.seriesLoad;
-  }
+  const load = (name) => (S[name] || !S.db ? null : (S[`${name}…`] ??= S.db.doc(`mercado/${name}`).get().then((d) => { S[name] = d.exists ? d.data() : null; }).catch(() => {}).finally(() => { S[`${name}…`] = null; })));
+  Promise.resolve(load("titulares")).then(() => { const el = $("historias"), x = stories(k); if (el && S.detail === mine && x) { el.hidden = false; draw(el, x); } });
+  await load("series");
   const el = $("serie"), cap = $("serieTxt"), s = S.series?.s?.[k];
   if (!el || S.detail !== mine) return;
   const pts = s ? s.map((y, i) => ({ y, l: M.shortDate(S.series.fechas[i], true) })).filter((p) => p.y !== null) : [];
@@ -833,6 +902,9 @@ function context() {
     fechas: M.upcoming(S.docs.agenda, S.now, 24 * 35).slice(0, 14).map((e) => `${M.when(e, S.now)}: ${e.n}${e.conf === false ? " (estimada)" : ""}`),
     junta: S.docs.mesa ? { fecha: S.docs.mesa.t, resumen: S.docs.mesa.resumen, a_favor_de_caida: S.docs.mesa.baja?.map((p) => p.x), a_favor_de_subida: S.docs.mesa.sube?.map((p) => p.x), que_la_cambiaria: S.docs.mesa.invalida?.map((p) => p.x) } : null,
     historial: S.docs.historial ? { brier: S.docs.historial.brier, calificados: S.docs.historial.n } : null,
+    fuentes: (() => { const c = confirmed(); return { precios_con_dos_o_mas_fuentes: `${c.n} de ${c.of}`, cierre: c.d ?? null, sin_confirmar: c.alone }; })(),
+    termometro: (S.docs.termometro?.items ?? []).map((x) => ({ indicador: x.n, valor: x.v, mas_alto_que_pct_de_su_historia: x.q === null ? null : Math.round(x.q * 100), fuente: x.s, fecha: x.d })),
+    noticias: (S.docs.noticias?.items ?? []).slice(0, 8).map((x) => ({ que: x.x, medios: (x.m ?? []).map((m) => m.n) })),
   });
 }
 const TOOLS = [
@@ -914,6 +986,9 @@ const ACTIONS = {
   ojo: () => { S.hide = !S.hide; store.set("ocultar", S.hide); eye(); update(); },
   fechas: () => { S.show.agenda = !S.show.agenda; update(); },
   todos: () => { S.show.movio = !S.show.movio; update(); },
+  termo: () => { S.show.termo = !S.show.termo; update(); },
+  noticias: () => { S.show.noticias = !S.show.noticias; update(); },
+  verFuentes: () => { closeSheet(); S.show.porFuente = true; go("cartera"); requestAnimationFrame(() => requestAnimationFrame(() => $("fuentes").closest("div.stack-s").scrollIntoView({ block: "start" }))); },
   z: () => { S.err.z = null; loadZ(S.tab === "simular" ? S.simH : "20"); },
   pos: (d) => detail(d.k),
   cerrar: closeSheet,
@@ -1057,6 +1132,9 @@ async function boot() {
   listen("riesgo", db.doc("mercado/riesgo"), () => { S.sim = {}; loadZ("20"); });
   listen("pronosticos", db.doc("mercado/pronosticos"));
   listen("agenda", db.doc("mercado/agenda"));
+  listen("fuentes", db.doc("mercado/fuentes"));
+  listen("termometro", db.doc("mercado/termometro"));
+  listen("noticias", db.doc("mercado/noticias"));
   listen("alertas", db.doc(`${mine}alertas`));
   listen("operaciones", db.doc(`${mine}operaciones`));
   listen("mesa", db.doc(`${mine}mesa`));

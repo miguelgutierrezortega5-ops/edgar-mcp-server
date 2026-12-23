@@ -67,7 +67,7 @@ These are real errors from the conversation that produced this skill. Four of th
   - Lam Research's September-quarter consensus from Fiscal.ai: EPS $2.30 (from company guidance) against Zacks' $2.17, and revenue $8.2B against $6.72B the quarter before.
   - Confirmed report dates and sessions for the holdings.
 - **A second lesson from the same call.** Fiscal.ai's NVDA summary was wrong (a "$16.1 billion" revenue beat a month before the report). Machine-written summaries need a second source before any figure is quoted.
-- **Correct handling.** Step 2c in SKILL.md.
+- **Correct handling.** Step 2d in SKILL.md.
 
 ## 9. Calm option prices read as lower risk
 
@@ -77,3 +77,16 @@ These are real errors from the conversation that produced this skill. Four of th
 - **Correct handling.**
   - When implied odds fall below the adverse historical row, report both numbers and call the gap complacency.
   - Keep the downside scenario at least at the historical figure until a catalyst has passed, not until the gauges calm.
+
+## 10. A single provider taken at its word (found on 22 December 2026)
+
+- **What happened.** Every price, the risk model and the grading of forecasts rested on Yahoo. When the user asked for other
+  sources, comparing them showed three errors that no single source could reveal:
+  - The dollar: since 2018 Yahoo's daily close of `MXN=X` is that of the day before, and its dates are a day off in summer. The
+    model missed that the dollar usually rises on the day stocks fall, and overstated the risk in pesos of calm assets: the worst
+    case in 20 at one month was 11% too large for the S&P 500 and 26% for Mexican shares in dollars, and little changed for chips.
+  - The VIX: wrong on some days (20.37 on 6 February 2026, against Cboe's 17.76).
+  - Four forecasts had been graded on 30 October with a price from the middle of the session (SOX −2.5% instead of −0.8%). No
+    outcome changed.
+- **Correct handling.** Two sources for every key figure (`closes.mjs`), the official one when there is one, and `forecast_log.py`
+  grades only what two sources confirm. When a source is added, compare its history too, not only today's price.

@@ -3,10 +3,10 @@
 
 Usage (from the repo, after npm run build):
   python3 apps/mesa/sync.py --salida DIR [--cartera cartera.json [--operaciones ops.json] [--cierres cierres.json]]
-                            [--z] [--sin-opciones | --iv opciones.json] [--cetes 6.35] [--prima 4.5]
+                            [--z] [--sin-opciones | --iv opciones.json] [--cetes 6.35] [--prima 4.5] [--extra otras.json]
 
-Writes JSON documents into DIR (never into the repo): riesgo, pronosticos, historial, series, cotiz, and cierres when
---cartera is given; --z also writes z20.json and z125.json, the joint history the simulator uses.
+Writes JSON documents into DIR (never into the repo): riesgo, pronosticos, historial, series, cotiz, fuentes, and cierres
+when --cartera is given; --z also writes z20.json and z125.json, the joint history the simulator uses.
 The portfolio, its change log and the earlier closes are the app's own documents, e.g.
 {"posiciones": [{"k": "SPY", "q": 6, "c": 80000}], "efectivo": 1000, "desde": "2026-12-04"}.
 
@@ -14,6 +14,11 @@ Method (see skills/objective-market-analysis/references/calibration-backtest.md)
 divided by the volatility known that day and rescaled to today's volatility (half recent history, half option-implied), on
 common dates so that correlations are kept. Every stock gets the same expected return (Cetes + premium): none is rewarded
 for its past rise.
+
+No figure rests on Yahoo alone. The dollar and Cboe's volatility indices come from the Fed's official series; the latest
+closes are compared with Nasdaq, the Mexican exchange, the Treasury and the central banks (closes.mjs), and the majority
+decides. --z also compares ten years of history. `NO COINCIDEN` lines need a third source: look it up in a connector
+and pass it with --extra, e.g. {"eodhd": {"KO": {"2026-12-22": 93.28}}}.
 """
 import argparse, base64, bisect, json, math, os, random, struct, subprocess, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -74,6 +79,9 @@ def chart(sym, cache):
         r = get(f"https://query1.finance.yahoo.com/v8/finance/chart/{urllib.parse.quote(sym)}?period1={p1}&period2={int(time.time())}&interval=1d&events=split")["chart"]["result"][0]
         json.dump(r, open(fn, "w"))
     q = r["indicators"]["quote"][0]["close"]
+    if sym.endswith("=X"):  # a currency's daily "close" is that of the day before since 2018 and its dates are a day off in summer
+        o = r["indicators"]["quote"][0]["open"]  # midnight in London: the evening before in New York
+        return {datetime.fromtimestamp(t + 6 * 3600, tz=timezone.utc).date(): (x, x) for t, x in zip(r["timestamp"], o[1:]) if x}, r["meta"], {}
     a = (r["indicators"].get("adjclose") or [{}])[0].get("adjclose") or q
     off = r["meta"].get("gmtoffset", 0)
     return {datetime.fromtimestamp(t + off, tz=timezone.utc).date(): (x, y) for t, x, y in zip(r["timestamp"], q, a) if x and y}, r["meta"], (r.get("events") or {}).get("splits") or {}
@@ -91,7 +99,7 @@ def holdings_on(d, pf, ops):
 
 
 def fx_closes():
-    """USD/MXN at each US close, from hourly bars (Yahoo's own daily close for MXN=X is unreliable)."""
+    """USD/MXN at each US close, from hourly bars. Only used when closes.mjs cannot run."""
     r = get("https://query1.finance.yahoo.com/v8/finance/chart/MXN=X?range=60d&interval=1h")["chart"]["result"][0]
     ts, cl = r["timestamp"], r["indicators"]["quote"][0]["close"]
     bars = [(t, c) for t, c in zip(ts, cl) if c]
@@ -128,10 +136,110 @@ def vol_path(r, H):
     return f
 
 
+CLOSES = os.path.join(REPO, "skills/objective-market-analysis/scripts/closes.mjs")
+OFFICIAL = ("MXN=X", "^VIX", "^VXN", "^VIX3M")  # the Fed publishes their official history
+
+
+def other_sources(fn, uni, syms, since, mine=None, extra=None):
+    """Closes of every provider: {symbol: {date: {c, ok, no, s}}} and the sources that failed. mine = Yahoo's, if already here."""
+    args = ["node", CLOSES, *(s + (":etf" if uni.get(s, {}).get("etf") else "") for s in syms), "--since", since.isoformat(), "--json", fn]
+    px = {**(extra or {}), **({"yahoo": mine} if mine else {})}
+    if mine:
+        args.append("--no-yahoo")
+    if px:
+        json.dump(px, open(fn + ".in", "w"))
+        args += ["--extra", fn + ".in"]
+    try:
+        if os.path.exists(fn):
+            os.remove(fn)
+        done = subprocess.run(args, cwd=REPO, capture_output=True, text=True, timeout=240)
+        if not os.path.exists(fn):
+            raise OSError(done.stderr.strip()[-160:] or "sin respuesta")
+        r = json.load(open(fn))
+        return r["q"], r["fallas"]
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        print("no se pudo consultar otras fuentes:", str(e)[:160], file=sys.stderr)
+        return {}, {"todas": str(e)[:120]}
+
+
+class Sources:
+    """Replaces and confirms Yahoo's closes before anything is computed with them."""
+
+    def __init__(self, uni, out, extra=None):
+        self.uni, self.out, self.extra, self.q, self.fallas = uni, out, extra, {}, {}
+
+    @staticmethod
+    def finished(raw, meta):
+        """Dates with a close: during a session, today's bar holds a price."""
+        s = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+        end = datetime.fromtimestamp(s["start"] + meta.get("gmtoffset", 0), tz=timezone.utc).date() if time.time() < s.get("end", 0) else date.max
+        return [d for d in sorted(raw) if d < end]
+
+    def apply(self, raw, meta):
+        fx, today = "MXN=X", datetime.now(NY).date()
+        since, old = today - timedelta(days=14), other_sources(os.path.join(self.out, "oficial.json"), self.uni, OFFICIAL, date(1998, 1, 1), extra=self.extra)[0]
+        for k in OFFICIAL:
+            days = {date.fromisoformat(d): (x["c"], x["c"]) for d, x in old.get(k, {}).items()}
+            if len(days) > 2000:
+                raw[k] = days if k == fx else {**raw.get(k, {}), **days}
+        if old.get(fx):  # at the US close since 2024, at noon (the Fed) before
+            self.fxc = {date.fromisoformat(d): x["c"] for d, x in old[fx].items() if "yahoo" in x["s"] and d >= (today - timedelta(days=60)).isoformat()}
+            self.fxnow = meta[fx]["regularMarketPrice"]
+        else:
+            self.fxc, self.fxnow = fx_closes()
+            raw[fx] = {**raw.get(fx, {}), **{d: (v, v) for d, v in self.fxc.items()}}
+        mine = {k: {d.isoformat(): raw[k][d][0] for d in self.finished(raw[k], meta.get(k, {})) if d >= since} for k in raw if k in self.uni and k != fx}
+        self.q, self.fallas = other_sources(os.path.join(self.out, "recientes.json"), self.uni, list(mine), since, mine, self.extra)
+        self.q[fx] = {d: x for d, x in old.get(fx, {}).items() if d >= since.isoformat()}
+        for k, days in self.q.items():
+            for d, x in days.items():
+                day, had = date.fromisoformat(d), raw[k].get(date.fromisoformat(d))
+                if x["no"]:
+                    print(f"NO COINCIDEN {k} {d}: " + ", ".join(f"{s} {p:g}" for s, p in x["s"].items()) + f". Se usa {x['c']:g}" + ("" if len(x["ok"]) > 1 else ", sin confirmar"))
+                if k != fx and (had is None or "yahoo" in x["no"]):  # a day Yahoo left empty, or a close that the others contradict
+                    near = had or raw[k][max(raw[k])]
+                    raw[k][day] = (x["c"], near[1] * x["c"] / near[0] if had else x["c"] * near[1] / near[0])
+
+    def agreed(self, k, d):
+        """How many sources agree on a close."""
+        return len(self.q.get(k, {}).get(d.isoformat(), {}).get("ok", []))
+
+    def document(self, now, past=None):
+        """The last two closes of every symbol with what each source says, for the app."""
+        q = {}
+        for k, days in self.q.items():
+            r7 = lambda o: {s: float(f"{p:.7g}") for s, p in o.items()}
+            q[k] = [[d, float(f"{days[d]['c']:.7g}"), r7(days[d]["s"]), *([r7(days[d]["h"])] if "h" in days[d] else [])] for d in sorted(days)[-2:][::-1]]
+        return dict(t=now, q=q, fallas=self.fallas, **({"historia": past} if past else {}))
+
+
+def history_check(sources, raw, uni):
+    """Ten years of daily closes in Yahoo against Nasdaq and the Fed. A close is wrong when it leaves and returns in one day; a
+    lasting change of level is a spin-off that each provider adjusts in its own way."""
+    since = datetime.now(NY).date() - timedelta(days=3652)
+    keys = [k for k, u in uni.items() if k in raw and u.get("t") not in ("vol", "tasa", "fx") and not k.endswith((".MX", ".KS")) and k != "^KS11"]
+    q, _ = other_sources(os.path.join(sources.out, "historia_cruda.json"), uni, keys, since, {k: {d.isoformat(): v[0] for d, v in raw[k].items() if d >= since} for k in keys})
+    n, seen, bad, moved = 0, set(), [], 0
+    for k, days in q.items():
+        for src in ("nasdaq", "fed"):
+            both = [(d, days[d]["s"]["yahoo"], days[d]["s"][src]) for d in sorted(days) if "yahoo" in days[d]["s"] and src in days[d]["s"]]
+            n += len(both)
+            seen |= {k} if both else set()
+            level = both[0][1] / both[0][2] if both else 1
+            for i in range(1, len(both) - 1):
+                here, after = (both[j][1] / both[j][2] for j in (i, i + 1))
+                if abs(here / level - 1) > 0.005 and abs(after / level - 1) < 0.004:
+                    bad.append([k, both[i][0], both[i][1], both[i][2], src])  # gone the next day: that close is wrong
+                    continue
+                moved += abs(here / level - 1) > 0.005
+                level = here
+    return dict(t=datetime.now(timezone.utc).isoformat(timespec="seconds"), desde=since.isoformat(), n=n, claves=len(seen), malos=len(bad), ajustes=moved, lista=bad[:30]) if n else None
+
+
 class Model:
     """Joint filtered history of every symbol, in pesos."""
 
-    def __init__(self, uni, cache, cetes, prima):
+    def __init__(self, uni, cache, cetes, prima, sources=None):
         self.uni, self.cetes, self.prima = uni, cetes / 100, prima / 100
         need = [k for k, u in uni.items() if u.get("t") not in ("vol", "tasa", "ref", "fx")]
         proxies = {u["px"][0] for u in uni.values() if "px" in u}
@@ -143,6 +251,8 @@ class Model:
         self.meta = {s: v[1] for s, v in got.items() if v}
         self.events = {s: v[2] for s, v in got.items() if v}
         self.missing = [s for s, v in got.items() if not v]
+        if sources:
+            sources.apply(self.raw, self.meta)
         self.cal = sorted(d for d in self.raw["SPY"] if d >= START)
         self.n = len(self.cal)
         fx = self.asof({d: v[1] for d, v in self.raw["MXN=X"].items()})
@@ -265,9 +375,8 @@ def coverage(m, weights, cash, H, start=1000):
 
 def options(uni, targets, out):
     script = os.path.join(REPO, "skills/objective-market-analysis/scripts/nasdaq_options.mjs")
-    etf = set("SPY RSP QQQ QQQM QLD SMH XLP XLV XLU XLE XLF GLD GLDM IAU TLT BIL EWW AIA XBI".split())
     syms = sorted({u.get("iv", k) for k, u in uni.items() if u.get("t") not in ("vol", "tasa", "ref", "fx") and not k.endswith(".MX")} - {"^NDX", "^SOX", "^GSPC"})
-    args = ["node", script, *[s + (":etf" if s in etf else "") for s in syms], "--near", ",".join(f"{h}={d}" for h, d in targets.items()), "--levels", "-20,-10,-5,0,5,10,20", "--json", out]
+    args = ["node", script, *[s + (":etf" if uni.get(s, {}).get("etf") else "") for s in syms], "--near", ",".join(f"{h}={d}" for h, d in targets.items()), "--levels", "-20,-10,-5,0,5,10,20", "--json", out]
     try:
         subprocess.run(args, cwd=REPO, capture_output=True, text=True, timeout=240)
         return json.load(open(out))
@@ -412,9 +521,9 @@ def track(rows):
         x = dict(i=r["id"], c=plain(r["claim"])[:200], k=r["symbol"], h=r["horizon"], s=r["start_date"], v=add_sessions(date.fromisoformat(r["start_date"]), r["horizon"]).isoformat(), b=round(r["start_price"], 4))
         x.update(dict(p=r["prob"], op=r["op"], th=r["threshold"]) if r["kind"] == "prob" else dict(lo=r["low"], hi=r["high"], cob=r.get("coverage", 0.8)))
         if "outcome" in r:
-            x.update(o=r["outcome"], r=round(r["realized"], 4), d=r.get("resolved"))
+            x.update(o=r["outcome"], r=round(r["realized"], 4), d=r.get("resolved"), f=r.get("sources"))
         items.append(x)
-    return dict(brier=round(b(pr), 3) if pr else None, esperado=round(sum(r["prob"] * (1 - r["prob"]) for r in pr) / len(pr), 3) if pr else None,
+    return dict(dobles=sum(len(r.get("sources") or []) > 1 for r in pr + rg), brier=round(b(pr), 3) if pr else None, esperado=round(sum(r["prob"] * (1 - r["prob"]) for r in pr) / len(pr), 3) if pr else None,
                 banda=[round(sims[int(0.05 * len(sims))], 3), round(sims[int(0.95 * len(sims)) - 1], 3)], n=len(pr), nr=len(rg), aciertos_rango=round(mean(r["outcome"] for r in rg), 3) if rg else None,
                 direccion=[round(b([r for r in pr if r["threshold"] == 0]) or 0, 3), sum(r["threshold"] == 0 for r in pr)], magnitud=[round(b([r for r in pr if r["threshold"] != 0]) or 0, 3), sum(r["threshold"] != 0 for r in pr)],
                 habilidad=round(hab, 3) if hab is not None else None, cal=cal, items=items)
@@ -431,6 +540,8 @@ def main():
     ap.add_argument("--iv", help="reuse an options file written by an earlier run")
     ap.add_argument("--cetes", type=float, default=6.35, help="28-day Cetes, last auction (Tuesdays); 6.35 is that of 2026-12-22")
     ap.add_argument("--prima", type=float, default=4.5)
+    ap.add_argument("--extra", help="closes from a connector, to settle a NO COINCIDEN")
+    ap.add_argument("--fuentes", help="the fuentes document already saved, to keep its ten-year check")
     a = ap.parse_args()
     out = a.salida
     cache = os.path.join(out, "cache")
@@ -441,7 +552,8 @@ def main():
     uni = json.load(open(os.path.join(HERE, "universo.json")))["simbolos"]
     t0 = time.time()
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    m = Model(uni, cache, a.cetes, a.prima)
+    src = Sources(uni, out, json.load(open(a.extra)) if a.extra else None)
+    m = Model(uni, cache, a.cetes, a.prima, src)
     today = m.cal[-1]
     due = {str(h): add_sessions(today, h) for h in (20, 125)}
     ivf = a.iv or os.path.join(out, "opciones.json")
@@ -487,7 +599,9 @@ def main():
             v = m.asof({d: x[0] for d, x in m.raw[s].items()})[-252:]
             ser[s] = [None if x is None else float(f"{x:.5g}") for x in v]
     save("series", dict(t=now, fechas=[d.isoformat() for d in days], s=ser))
-    fxc, fxnow = fx_closes()
+    fxc, fxnow = src.fxc, src.fxnow
+    past = history_check(src, m.raw, uni) if a.z else (json.load(open(a.fuentes)).get("historia") if a.fuentes else None)
+    save("fuentes", src.document(now, past))
     q = {}
     for s in uni:
         if s in m.raw:
@@ -495,7 +609,8 @@ def main():
             # Yahoo sometimes leaves the current day's bar empty, so the previous close is looked up by date, not by position
             day = datetime.fromtimestamp((seen or time.time()) + m.meta[s].get("gmtoffset", 0), tz=timezone.utc).date()
             before = [d for d in m.raw[s] if d < day]
-            q[s] = [round(m.meta[s]["regularMarketPrice"], 4), round(m.raw[s][max(before)][0], 4), seen]
+            close = m.raw[s][day][0] if src.agreed(s, day) > 1 else m.meta[s]["regularMarketPrice"]  # the agreed close, once there is one
+            q[s] = [round(close, 4), round(m.raw[s][max(before)][0], 4), seen]
     q["MXN=X"][0] = round(fxnow, 4)
     save("cotiz", dict(t=now, q=q, fx=round(fxnow, 4)))
     if a.cartera:
@@ -513,7 +628,8 @@ def main():
                     break  # a symbol without prices would understate the account: leave the day out
                 tot += p["q"] * h[max(ks)][0] * (1 if p["k"].endswith(".MX") else fxc[d])
             else:
-                done[d.isoformat()] = dict(d=d.isoformat(), inv=round(tot, 2), ef=held["efectivo"], total=round(tot + held["efectivo"], 2), fx=round(fxc[d], 4))
+                sure = sum(src.agreed(p["k"], d) > 1 for p in held["posiciones"])
+                done[d.isoformat()] = dict(d=d.isoformat(), inv=round(tot, 2), ef=held["efectivo"], total=round(tot + held["efectivo"], 2), fx=round(fxc[d], 4), f=[sure, len(held["posiciones"])])
         save("cierres", dict(t=now, dias=[done[d] for d in sorted(done)][-400:]))
         worth = {}
         for p in pf["posiciones"]:
@@ -527,6 +643,10 @@ def main():
             for x in m.splits(p["k"], today - timedelta(days=30)):
                 print(f"SPLIT de {p['k']}: {x[1]:g} por {x[2]:g} el {x[0]}. Confirma que los títulos de la cartera ya estén ajustados.")
     miss = [s for s in m.syms if s not in m.usd]
+    last = max((max(x) for x in src.q.values() if x), default="ninguno")
+    two = sum(len(x[max(x)]["ok"]) > 1 for x in src.q.values() if x)
+    print(f"fuentes: {two} de {len(src.q)} últimos cierres ({last}) confirmados por dos o más" + (f" | fallaron {src.fallas}" if src.fallas else "")
+          + (f" | historia: {past['n']:,} cierres de 10 años comparados, {past['malos']} distintos" if past else ""))
     print(f"listo en {time.time() - t0:.0f} s | base {today} | vencen {due['20']} y {due['125']} | opciones {sum(1 for v in iv.values() if v)} simbolos | sin historia {miss or 'ninguna'} | sin datos {m.missing or 'ninguno'}")
 
 

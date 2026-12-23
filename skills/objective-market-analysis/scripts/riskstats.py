@@ -44,10 +44,15 @@ def fetch_yahoo(sym, start="1990-01-01"):
     ts = res.get("timestamp") or []
     ind = res["indicators"]
     closes = (ind.get("adjclose") or [{}])[0].get("adjclose") or ind["quote"][0]["close"]
+    off = res["meta"].get("gmtoffset", 0)
+    if sym.endswith("=X"):
+        # A currency's daily "close" is that of the day before since 2018, and in summer its dates are a day off (checked against
+        # the Fed's noon rates): each day ends at the next bar's opening, midnight in London, the evening in New York.
+        closes, off = [*ind["quote"][0]["open"][1:], res["meta"].get("regularMarketPrice")], 6 * 3600
     out = {}
     for t, c in zip(ts, closes):
         if c is not None:
-            out[datetime.fromtimestamp(t, tz=timezone.utc).date().isoformat()] = float(c)
+            out[datetime.fromtimestamp(t + off, tz=timezone.utc).date().isoformat()] = float(c)
     # The live price of today's session, when the market is open.
     live = res["meta"].get("regularMarketPrice")
     if live and out:

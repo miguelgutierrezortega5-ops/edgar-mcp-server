@@ -9,8 +9,8 @@ const pct = (a, b) => `${a / b >= 1 ? "+" : ""}${((a / b - 1) * 100).toFixed(2)}
 const rows = await Promise.all(args.map(async (s) => {
   try {
     const d = await chart(s, "range=1mo&interval=1d");
-    const off = d.meta.gmtoffset ?? 0;
-    const days = d.timestamp.map((t, k) => [new Date((t + off) * 1000).toISOString().slice(0, 10), d.indicators.quote[0].close[k]]).filter((x) => x[1] != null);
+    const fx = s.endsWith("=X"), off = fx ? 21600 : d.meta.gmtoffset ?? 0, q = d.indicators.quote[0]; // a currency's daily close is that of the day before: its day ends at the next bar's opening
+    const days = d.timestamp.map((t, k) => [new Date((t + off) * 1000).toISOString().slice(0, 10), fx ? q.open[k + 1] : q.close[k]]).filter((x) => x[1] != null);
     const m = await chart(s, "range=1d&interval=1m&includePrePost=true");
     const c = m.indicators.quote[0].close || [];
     let k = c.length - 1;

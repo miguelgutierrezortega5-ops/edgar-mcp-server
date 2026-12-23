@@ -3,7 +3,7 @@
  * The app's numbers in the terminal, from the same engine, so that a written alert and the screen never disagree.
  *
  * Usage: node apps/mesa/resumen.mjs DIR [--mover DE:A:PESOS ...] [--sesiones 20|125]
- *   DIR holds what sync.py wrote (riesgo, cotiz, pronosticos, z20, z125) and the app's own documents
+ *   DIR holds what sync.py and entorno.mjs wrote (riesgo, cotiz, pronosticos, fuentes, termometro, z20, z125) and the app's own documents
  *   (cartera, cierres, operaciones, config, agenda), as .json files in DIR or in any folder below it.
  *   --mover simulates changes: KEY or EF (cash), e.g. --mover EF:SPY:10000 --mover NVDA:EF:5000
  */
@@ -73,6 +73,10 @@ if (risk && z) {
   }
 }
 for (const x of odds?.indices.filter((i) => String(i.h) === H) ?? []) print(`${x.n} al ${M.shortDate(x.vence)}: abajo ${M.prob(x.p["0"].p)}, −5% ${M.prob(x.p["-5"].p)}, −10% ${M.prob(x.p["-10"].p)}, +5% ${M.prob(x.p["5"].p)}, +10% ${M.prob(x.p["10"].p)} (base ${M.num(x.base, 2)})`);
+const proof = read("fuentes"), ev = val.rows.map((r) => [r.n, M.evidence(r.k, proof, {}, {})]), alone = ev.filter(([, e]) => !(e?.n > 1)).map(([n, e]) => `${n}${e?.list.length > 1 ? " (no coinciden)" : ""}`);
+if (proof) print(`\nFuentes: ${ev.length - alone.length} de ${ev.length} posiciones con dos o más que coinciden, al cierre del ${M.shortDate(ev.map(([, e]) => e?.d ?? "").sort().at(-1) || mk.day)}${alone.length ? `; sin confirmar: ${alone.join(", ")}` : ""}${Object.keys(proof.fallas ?? {}).length ? `. No respondieron: ${Object.keys(proof.fallas).join(", ")}` : ""}`);
+const far = (read("termometro")?.items ?? []).filter((x) => x.q !== null && (x.q >= 0.9 || x.q <= 0.1));
+if (far.length) print(`Termómetro en extremos: ${far.map((x) => `${x.n} ${x.v} (más alto que en ${Math.round(x.q * 100)} de cada 100 ${x.base}; ${x.s}, ${M.shortDate(x.d)})`).join("; ")}`);
 const gap = prior && M.sessionsBetween(prior.d, mk.day) === 1 ? M.mismatch(val, prior, read("operaciones")?.items) : null;
-const alerts = M.attention({ val, quotes, limits: config?.umbrales, agenda: read("agenda"), now, mk, gap });
+const alerts = M.attention({ val, quotes, limits: config?.umbrales, agenda: read("agenda"), now, mk, gap, proof });
 print(`\nAtención:\n${alerts.map((a) => `- [${a.lvl}] ${a.txt}`).join("\n") || "- nada"}`);

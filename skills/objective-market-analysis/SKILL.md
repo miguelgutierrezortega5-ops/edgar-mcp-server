@@ -84,7 +84,28 @@ Historical frequencies say what happened in similar states. Markets say what is 
   - `sentiment_get_prediction_markets`: recession, Fed, S&P ranges.
   - `stocks_get_short_interest`.
 
-### 2c. Company news, dates and a second consensus (Fiscal.ai)
+### 2c. Two sources for every key figure (closes.mjs)
+
+Yahoo is never the only source of a price that ends up in an answer, an alert or a graded forecast.
+
+```bash
+node scripts/closes.mjs NVDA XBI:etf ^NDX ^VIX MXN=X ALPEKA.MX [--since 2026-12-01]   # needs npm run build
+```
+
+- It compares Yahoo with Nasdaq, the Fed's copies of the official series, the Treasury, Banco de México, the ECB and the
+  Mexican exchange, and says who agrees. The majority decides; in volatility (VIX, VXN) the official close does.
+- `NO COINCIDEN`: look for a third source (EODHD, FMP, Alpha Vantage, the exchange's page) before quoting the figure, and say so.
+- `una sola fuente` on the same evening is normal for the S&P 500 and the VIX, because the Fed publishes the next day: quote it as
+  "sin confirmar todavía" or add FMP (`^GSPC`, `^VIX` and `SPY` are in its free plan).
+- What the comparison found on 22 December 2026, over ten years and 146,109 closes: Yahoo's shares and indices are sound (5 closes
+  differ, and the ones checked were Nasdaq's mistakes); its VIX and VXN have wrong and frozen days; its daily dollar is a day late
+  since 2018. The scripts here already avoid that series.
+- Do not read sources whose rules or servers refuse it: Stooq, CNBC, Cboe, Naver, Google News.
+- News follows the same rule: a fact goes in with two outlets that did their own reporting, or one official source (SEC filing, the
+  Fed, the company). `node apps/mesa/entorno.mjs --salida DIR` gathers headlines from 14 feeds, SEC filings and nine market
+  gauges with their percentile. Web search can lag a day behind those feeds.
+
+### 2d. Company news, dates and a second consensus (Fiscal.ai)
 
 The company news layer comes from Fiscal.ai, not from web search alone. Run it in every portfolio or market update, in one `execute_code` call (at most 6 helpers at once):
 - `company_news_summary` for each holding or bellwether that moved ≥2% or reports within 10 days.
@@ -93,7 +114,7 @@ The company news layer comes from Fiscal.ai, not from web search alone. Run it i
 - **Cross-check before quoting.** The summaries are machine-written and can be wrong: on 16 October the NVDA summary reported a "$16.1 billion" quarterly revenue and a beat, a month before NVDA's report date. Quote a figure from a summary only when a second source (filing, press release, web) matches it; otherwise drop it.
 - Web search stays for market-wide stories (indices, Asia, credit) and for anything newer than the summary's `generatedAt`.
 
-### 2d. Contagion from other companies and rotation (spillover.py)
+### 2e. Contagion from other companies and rotation (spillover.py)
 
 A holding often moves on another company's news: Intel's guidance, a peer's report, a hyperscaler's capex. Money also leaves tech for defensives and comes back. Measure both before explaining a move.
 
@@ -111,7 +132,7 @@ python3 scripts/spillover.py refuge --candidates XLP,XLV,XLU,XLE,GLD,TLT,JNJ,PG,
   - In 14 Intel drops on its own news from 2021 to 2026, ASML moved +0.2% on average.
   - On 30 October 2026, Intel's PC-demand guidance took ASML down 6.6% with the SOX at −7.2%.
   - Say which kind each event is.
-- **Calendar.** In every update, list the linked companies that report in the next 3 weeks (step 2c), with the event move the options price (step 2b) times the portfolio's sensitivity, in MXN.
+- **Calendar.** In every update, list the linked companies that report in the next 3 weeks (step 2d), with the event move the options price (step 2b) times the portfolio's sensitivity, in MXN.
 - **`rotation` before attributing a gain to a report.** It splits a holding's return over a window into its own report days, tech-down days, tech-up days and the rest, and compares its correlation with ^SOX with its normal level.
   - Gains made on tech-down days, with a correlation in the bottom percentiles, are rotation, not fundamentals.
   - Rotation gains can be given back when tech rebounds; show the tech-up days column.
@@ -224,7 +245,8 @@ python3 scripts/forecast_log.py --log calibration/forecasts.jsonl score
 ```
 
 - Log every probability or range you give: `prob` for an event, `range` for an interval. The log is what detects drift toward optimism or pessimism over time.
-- Run `resolve` and `score` at the start of each new market session with the user.
+- Run `resolve` and `score` at the start of each new market session with the user. `resolve` grades only when two sources agree on
+  the close; a forecast it leaves waiting gets a third source, never a guess.
 - When a resolved forecast missed, open the answer with it: "Mi estimación anterior (+4% a +9%) falló: resultado −3.9%."
 - Once there are resolved probability forecasts, quote the Brier score (0 = perfect, 0.25 = always saying 50%).
   - Quote it with its luck band from `score`: what the same forecasts would score if every stated probability were exact.
@@ -266,6 +288,7 @@ Then confirm each point:
 6. The scenarios add up to 100%.
 7. The forecasts are logged, and the track record is cited if anything has resolved.
 8. The numbers in the conclusion match the tables.
+9. Every price, index level and exchange rate quoted has two sources that agree, or says that it does not.
 
 ## Answer template (in the user's language)
 
