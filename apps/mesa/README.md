@@ -62,7 +62,7 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 | `mercado/noticias` | session | `items: [{t, x: text in Spanish, k?: symbols, m: [{n: outlet, u: link}]}]`. Only facts with two outlets or an official source |
 | `mercado/agenda` | session | `items: [{t: ISO instant or f: date, n, nota?, k?: symbol(s), conf?: false}]` |
 | `mercado/ideas` | session | Cheap-stock filter: `titulo, nota, vence, filas[]` |
-| `data/users/me/cartera` | **the person, in the app** | `posiciones: [{k, n, q, c, g}], efectivo, tasa, act, desde`. A session changes it only when the person sends a newer portfolio in the chat |
+| `data/users/me/cartera` | **the person, in the app** | `posiciones: [{k, n, q, c, g}], efectivo, efe, tasa, act, desde`; `efe` is the day the cash was typed: dividends paid later are not in it. A session changes it only when the person sends a newer portfolio in the chat |
 | `data/users/me/operaciones` | app | Change log, newest first; `antes` is the portfolio before each change |
 | `data/users/me/cierres` | `sync.py` | Account value and dollar at each US close. Saved days are never recalculated |
 | `data/users/me/cotiz` | `sync.py` | Last prices seen by a session |
@@ -83,13 +83,24 @@ node apps/mesa/resumen.mjs $D [--mover EF:SPY:10000]      # the same numbers the
 #    (data/users/me) in one ArtifactData batch
 ```
 
-**In a scheduled run nobody is there to answer.** Use only this repository's scripts, web search, page reading and the `Artifact`
-tools. Call no data connector (EODHD, FMP, Fiscal.ai, Alpha Vantage, TipRanks, Drive) and no tool that manages scheduled tasks: one that
-asks for approval stops the run, and the alert is never sent. If the session restarts halfway, go on from the last finished step. The
-alert goes to the app and to the phone before anything that could wait.
+**In a scheduled run nobody is there to answer.** Until the alert is in the app and on the phone, use only this repository's scripts,
+web search, page reading and the `Artifact` tools. A data connector (EODHD, FMP, Fiscal.ai, Alpha Vantage, TipRanks, Drive) or a tool
+that manages scheduled tasks may ask for approval, and that stops the run: they go last. If the session restarts halfway, go on from the
+last finished step; never end the turn with the work half done.
+
+**EODHD** (allowed since 23 December 2026, as long as it answers) confirms the same afternoon what the Fed publishes a day later, and
+Korea, which has nobody else. One call per symbol to `get_historical_stock_prices` with `start_date` three days ago: `^GSPC` is
+GSPC.INDX, `^VIX` VIX.INDX, `^VIX3M` VIX3M.INDX, `^VXN` VXN.INDX (a day late), `^KS11` KS11.INDX, `000660.KS` 000660.KO, `005930.KS`
+005930.KO. The free plan gives 20 calls a day, from 4 PM Pacific. Write them as `{"eodhd": {SYMBOL: {DATE: close}}}`, run `sync.py`
+again with `--extra` and update `mercado/fuentes`.
+- Use the daily closes only. Its live price is a copy of Yahoo's, down to the hour and the rounding, so it confirms nothing. The daily
+  close is its own: on 6 February 2026 Yahoo had the VIX at 20.37, and EODHD at 17.76, like Cboe. A close with four decimals that is
+  Yahoo's rounding of two (5153.6602 for 5153.66) is a copy too: leave it out.
+- `get_historical_dividends` brings the payment dates of New York's shares. Add them to `mercado/dividendos` under `eodhd`. For Brazil it
+  seems to give the amount after that country's withholding.
 
 When `sync.py` prints `NO COINCIDEN`, get the close from a third source (the exchange's page; with the person present, EODHD's connector covers Mexico and Korea too), save it as
-`{"eodhd": {"SYMBOL": {"2026-12-22": 14.33}}}` and run it again with `--extra`. Do not write `cierres` for a day in dispute.
+`{"SOURCE": {"SYMBOL": {"2026-12-22": 14.33}}}` and run it again with `--extra`. Do not write `cierres` for a day in dispute.
 
 The forecast log lives in `calibration/forecasts.jsonl`, and each session commits it to its own branch. `sync.py` joins the logs of
 every branch, so the app always shows them all. When it prints `REGISTRO atrasado`, copy the newest file into this branch

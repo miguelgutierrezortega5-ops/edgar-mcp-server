@@ -183,18 +183,23 @@ globalThis.Mesa = (() => {
     }
     return cur;
   }
-  /** Dividends of the account, before taxes and at today's dollar, latest ex-date first: {k, n, ex, pay, usd, ok, of, note, q, mxn, state}.
-   * A dividend belongs to whoever held the share at the close before its ex-date, so past ones count from the first day on record.
-   * state: "estimado" (guessed from last year's calendar), "anunciado" (still in the price), "pendiente" or "pagado". */
+  /** The day the person last typed their cash (`efe`; before that field, the day the portfolio was first recorded). */
+  const cashDay = (c) => c?.efe ?? (c?.act && c.origen !== "app" ? dateIn(Date.parse(c.act), zone) : c?.desde ?? null);
+  /** Dividends of the account, before taxes and at today's dollar, latest ex-date first: {k, n, ex, pay, usd, ok, of, note, q, mxn, state, guess}.
+   * A dividend belongs to whoever held the share at the close before its ex-date. guess: that day is earlier than the first record, so it
+   * supposes the same shares; those count only while their payment is still to come or came after the cash was typed.
+   * state: "estimado" (guessed from last year's calendar), "anunciado" (still in the price), "pendiente", "pagado" after the cash was
+   * typed, so it is not in the account yet, or "incluido". */
   function dividends(doc, cartera, ops, now, fx) {
-    const today = dateIn(now, NY), first = cartera?.desde ?? today, out = [], count = (c, k) => (c?.posiciones ?? []).filter((p) => p.k === k).reduce((a, p) => a + (Number(p.q) || 0), 0);
+    const today = dateIn(now, NY), first = cartera?.desde ?? today, typed = cashDay(cartera) ?? first, out = [], count = (c, k) => (c?.posiciones ?? []).filter((p) => p.k === k).reduce((a, p) => a + (Number(p.q) || 0), 0);
     const names = new Map([cartera, ...(ops ?? []).map((o) => o.antes)].flatMap((c) => c?.posiciones ?? []).map((p) => [p.k, p.n ?? p.k]));
     for (const [k, n] of names) {
       const put = (x, q, state) => { if (q > 0) out.push({ k, n, ...x, q, mxn: x.usd > 0 && fx > 0 ? q * x.usd * (isUsd(k) ? fx : 1) : null, state }); };
       for (const r of doc?.d?.[k] ?? []) {
         const x = payout(r);
+        const paid = x.pay ?? iso(Date.parse(x.ex) + 60 * DAY), guess = x.ex <= first;
         if (x.ex > today) put(x, count(cartera, k), "anunciado");
-        else if (x.ex > first) put(x, count(heldOn(cartera, ops, shift(x.ex, -1)), k), (x.pay ?? iso(Date.parse(x.ex) + 60 * DAY)) <= today ? "pagado" : "pendiente");
+        else if (!guess || (x.pay && x.pay > typed)) put({ ...x, guess }, count(heldOn(cartera, ops, guess ? first : shift(x.ex, -1)), k), paid > today ? "pendiente" : paid > typed ? "pagado" : "incluido");
       }
       const g = doc?.sig?.[k];
       if (g && g[0] > today) put({ ex: g[0], usd: g[1], pay: null, note: null, ok: 0, of: 0 }, count(cartera, k), "estimado");
@@ -557,6 +562,6 @@ globalThis.Mesa = (() => {
     return h < 36 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
   }
 
-  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, payout, cutsOn, asTraded, heldOn, dividends, dividendDates, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
+  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, payout, cutsOn, asTraded, heldOn, cashDay, dividends, dividendDates, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
     standing, share, bands, attention, upcoming, stop, num, money, pct, prob, outOf, weekday, shortDate, clock, when, cap, ago, get zone() { return zone; }, set zone(z) { zone = z; } };
 })();

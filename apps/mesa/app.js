@@ -628,14 +628,14 @@ function portfolio() {
 /** Dividends of the account: owed, paid since the first day on record, and the next ones. */
 function income() {
   const box = $("dividendosB"), today = M.dateIn(S.now, M.NY), soon = M.dateIn(S.now + 100 * M.DAY, M.NY);
-  const past = S.divs.filter((x) => x.state === "pendiente" || x.state === "pagado"), next = S.divs.filter((x) => (x.state === "anunciado" || x.state === "estimado") && x.ex <= soon).reverse();
+  const past = S.divs.filter((x) => ["pendiente", "pagado", "incluido"].includes(x.state)), next = S.divs.filter((x) => (x.state === "anunciado" || x.state === "estimado") && x.ex <= soon).reverse();
   box.hidden = !past.length && !next.length;
   if (box.hidden) return;
   const sum = (state) => past.filter((x) => x.state === state).reduce((a, x) => a + (x.mxn ?? 0), 0), owed = sum("pendiente"), paid = sum("pagado"), all = S.show.dividendos, old = past.slice(0, all ? 40 : 5);
-  const word = { pendiente: (x) => (x.pay ? `paga el ${M.shortDate(x.pay)}` : "pago por anunciar"), pagado: (x) => (x.pay ? `pagado el ${M.shortDate(x.pay)}` : "pagado"), anunciado: (x) => (x.pay ? `anunciado; paga el ${M.shortDate(x.pay)}` : "anunciado"), estimado: () => "fecha estimada" };
-  const row = (x) => h`<tr class="tap" data-do="pos" data-k="${x.k}"><td><button class="link" type="button" data-do="pos" data-k="${x.k}">${x.n}</button><small>corte ${M.shortDate(x.ex)}; ${word[x.state](x)}</small></td><td>${x.mxn > 0 ? cash$(x.mxn) : "–"}<small>${x.usd > 0 ? `${M.num(x.usd, x.usd < 0.1 ? 3 : 2)} USD por título` : "monto variable"}</small></td></tr>`;
-  draw("dividendos", h`${past.length ? h`<p><b>${cash$(owed)} por cobrar</b> y ${cash$(paid)} ya pagados desde el ${M.shortDate(S.docs.cartera.desde)}, antes de impuestos.</p>
-    <p class="small soft">No están en tu total: cuando GBM los abone, actualiza tu efectivo aquí. Desde el día del corte, quien compra ya no recibe ese pago.</p>
+  const typed = M.cashDay(S.docs.cartera), guess = past.some((x) => x.guess), word = { incluido: (x) => `${x.pay ? `pagado el ${M.shortDate(x.pay)}` : "pagado"}, ya en tu efectivo`, pendiente: (x) => (x.pay ? `paga el ${M.shortDate(x.pay)}` : "pago por anunciar"), pagado: (x) => (x.pay ? `pagado el ${M.shortDate(x.pay)}` : "pagado"), anunciado: (x) => (x.pay ? `anunciado; paga el ${M.shortDate(x.pay)}` : "anunciado"), estimado: () => "fecha estimada" };
+  const row = (x) => h`<tr class="tap" data-do="pos" data-k="${x.k}"><td><button class="link" type="button" data-do="pos" data-k="${x.k}">${x.n}</button><small>corte ${M.shortDate(x.ex)}; ${word[x.state](x)}${x.guess ? "; si ya la tenías" : ""}</small></td><td>${x.mxn > 0 ? cash$(x.mxn) : "–"}<small>${x.usd > 0 ? `${M.num(x.usd, x.usd < 0.1 ? 3 : 2)} USD por título` : "monto variable"}</small></td></tr>`;
+  draw("dividendos", h`${past.length ? h`<p><b>${cash$(owed)} por cobrar</b>${paid ? h` y <b>${cash$(paid)} pagados</b> después de que anotaste tu efectivo${typed ? ` el ${M.shortDate(typed)}` : ""}` : ""}, antes de impuestos.</p>
+    <p class="small soft">No están en tu total: cuando GBM los abone, actualiza tu efectivo aquí. Desde el día del corte, quien compra ya no recibe ese pago.${guess ? ` Los de corte anterior al ${M.shortDate(S.docs.cartera.desde)} suponen que ya tenías esos títulos.` : ""}</p>
     <table style="margin-top:10px"><tbody>${old.map(row)}</tbody></table>
     ${past.length > 5 ? h`<button class="btn alt wide" type="button" data-do="dividendos" style="margin-top:12px">${all ? "Ver menos" : `Ver los ${past.length}`}</button>` : ""}` : ""}
     ${next.length ? fold("divSiguen", `Los que siguen (${next.length})`, h`<table style="margin-bottom:10px"><tbody>${next.map(row)}</tbody></table>`) : ""}`);
@@ -760,7 +760,7 @@ async function detail(k) {
       ${bad ? h`<p class="err small">Ojo: ${bad}.</p>` : ""}</div>
     <div><div class="spark" id="serie"></div><p class="small soft" id="serieTxt">Cargando el último año…</p></div>
     ${r ? h`<div><h3>Tu posición</h3><table style="margin-top:8px"><tbody>
-      <tr><td>${S.hide ? "•••" : M.num(r.q, Number.isInteger(r.q) ? 0 : 4)} títulos</td><td>${cash$(r.v)}<small>${M.pct(r.w, 1, false)} de tu cuenta</small></td></tr>
+      <tr><td>${S.hide ? "•••" : M.num(r.q, Number.isInteger(r.q) ? 0 : 4)} ${r.q === 1 && !S.hide ? "título" : "títulos"}</td><td>${cash$(r.v)}<small>${M.pct(r.w, 1, false)} de tu cuenta</small></td></tr>
       <tr><td>Efecto ${dayWord()}</td><td class="${tone(r.d)}">${cash$(r.d, true)}<small>precio ${cash$(r.dp, true)}, dólar ${cash$(r.df, true)}</small></td></tr>
       ${r.div ? h`<tr><td>Dividendo por cobrar <small>${M.num(r.div.usd, 2)} dólares por título que el precio ya no incluye</small></td><td class="gain">${cash$(r.div.mxn, true)}<small>con él, ${M.pct(r.div.pct, 2)} ${dayWord()}</small></td></tr>` : ""}
       <tr><td>Costo promedio</td><td>${cash$(r.q ? r.c / r.q : 0, false, 2)}<small>por título, en pesos</small></td></tr>
@@ -813,9 +813,9 @@ async function savePortfolio(next, tipo, txt, op) {
   const prev = S.docs.cartera, ops = S.docs.operaciones ?? { items: [] };
   if (!S.db || !S.uid) throw new Error("Esta vista no puede guardar. Abre la aplicación en claude.ai.");
   if (!S.sure.cartera || !S.sure.operaciones) throw new Error("Todavía confirmo tus datos guardados. Intenta en unos segundos.");
-  const antes = { posiciones: prev?.posiciones ?? [], efectivo: prev?.efectivo ?? 0 };
+  const today = M.dateIn(Date.now(), M.zone), efe = M.cashDay(prev) ?? today, antes = { posiciones: prev?.posiciones ?? [], efectivo: prev?.efectivo ?? 0, efe };
   await ref("operaciones").set({ items: [{ t: new Date().toISOString(), tipo, txt, antes, ...(op ? { op } : {}) }, ...ops.items].slice(0, 40) });
-  try { await ref("cartera").set({ ...next, act: new Date().toISOString(), origen: "app" }); }
+  try { await ref("cartera").set({ efe, ...next, act: new Date().toISOString(), origen: "app" }); }
   catch (e) { await ref("operaciones").set({ items: ops.items }).catch(() => {}); throw e; }
 }
 async function undo() {
@@ -1042,7 +1042,7 @@ const ACTIONS = {
   corregir: (d) => fixForm(d.k),
   limites: limitsForm,
   deshacer: undo,
-  igual: async () => { try { await ref("cartera").update({ act: new Date().toISOString() }); toast("Listo: tu registro queda al día."); } catch (e) { toast(storeError(e)); } },
+  igual: async () => { try { await ref("cartera").update({ act: new Date().toISOString(), efe: M.cashDay(S.docs.cartera) ?? M.dateIn(Date.now(), M.zone) }); toast("Listo: tu registro queda al día."); } catch (e) { toast(storeError(e)); } },
   porque: (d) => whyMoves(d.k),
   simVenta: (d) => { closeSheet(); const r = S.val.rows.find((x) => x.k === d.k); S.moves = [{ de: d.k, a: "EF", m: r.v }]; go("simular"); },
 };
@@ -1098,7 +1098,7 @@ document.addEventListener("submit", async (e) => {
   else if (f.id === "efectivoF") {
     const m = parse($("efM").value);
     if (m === null) return say("efErr", unclear("efM") ? BADNUM : "Escribe un importe en pesos.");
-    once(f, async () => { try { await savePortfolio({ ...(S.docs.cartera ?? empty), efectivo: m }, "efectivo", `Efectivo: ${M.money(m, false, 2)}`); closeSheet(); toast("Efectivo guardado.", ["deshacer", "Deshacer"]); } catch (x) { say("efErr", storeError(x)); } });
+    once(f, async () => { try { await savePortfolio({ ...(S.docs.cartera ?? empty), efectivo: m, efe: M.dateIn(Date.now(), M.zone) }, "efectivo", `Efectivo: ${M.money(m, false, 2)}`); closeSheet(); toast("Efectivo guardado.", ["deshacer", "Deshacer"]); } catch (x) { say("efErr", storeError(x)); } });
   } else if (f.id === "corrige") {
     const q = parse($("coQ").value), c = parse($("coC").value), k = f.dataset.k;
     if (q === null || c === null) return say("coErr", unclear("coQ", "coC") ? BADNUM : "Escribe los títulos y el costo.");

@@ -350,6 +350,12 @@ test("dividends of the account: who is entitled, what left the price today and n
   assert.deepEqual(dates.map((e) => [e.f, e.k]), [["2027-01-05", "PEP"], ["2027-01-20", "PEP"], ["2026-12-31", "VALE"]]); // sixty days ahead
   assert.match(dates[0].n, /^Pepsi reparte dividendo: 0.53 dólares por título$/);
   assert.deepEqual(M.dividends(null, pf, [], now, 20), []);
+  // cut before the first day on record: only the one paid after the cash was typed, supposing the same shares
+  const early = { d: { PEP: [["2026-12-03", { yahoo: 0.5 }, "2026-12-15"], ["2026-12-02", { yahoo: 0.5 }, null], ["2026-11-20", { yahoo: 0.5 }, "2026-12-01"]] } };
+  assert.deepEqual(M.dividends(early, pf, [], now, 20).map((x) => [x.ex, x.state, x.guess]), [["2026-12-03", "pagado", true]]);
+  assert.deepEqual(M.dividends(early, { ...pf, efe: "2026-12-20" }, [], now, 20), []); // the cash typed on the 20th already has it
+  assert.equal(M.dividends(doc, { ...pf, efe: "2026-12-31" }, ops, Date.parse("2027-01-04T18:00:00Z"), 20).find((x) => x.ex === "2026-12-09").state, "incluido");
+  assert.deepEqual([M.cashDay({ act: "2026-12-07T06:05:00Z", origen: "capturas", desde: "2026-12-04" }), M.cashDay({ act: "2026-12-20T06:05:00Z", origen: "app", desde: "2026-12-04" }), M.cashDay(null)], ["2026-12-06", "2026-12-04", null]);
 });
 
 test("sync.py: what was saved of a dividend is kept and what is read now wins", () => {

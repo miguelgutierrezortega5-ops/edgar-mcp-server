@@ -17,6 +17,7 @@
  *   bmv      .MX symbols: the closing price that the Mexican exchange publishes, for the latest session.
  * --extra adds closes found elsewhere (a connector, a page, an earlier run): {"eodhd": {"KO": {"2026-12-22": 93.28}}}. What a
  * source answers now replaces what --extra says of it on the same day.
+ * EODHD's daily closes are its own; its live price is a copy of Yahoo's and confirms nothing.
  * Do not add sources whose rules or servers refuse automatic reading: Stooq, CNBC, Cboe, Naver, Google News.
  *
  * The central banks fix the dollar at other hours of the day, so each is compared with the market price of its own hour (h).

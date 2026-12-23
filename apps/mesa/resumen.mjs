@@ -46,7 +46,7 @@ row("Posición", "Valor", "Peso", "Cambio", "Efecto", "Ganancia"); row("---", "-
 for (const r of [...val.rows, ...val.closed].sort((a, b) => a.d - b.d)) row(`${r.k} ${r.n}`, M.money(r.v), M.pct(r.w ?? 0, 1, false), M.pct(r.dPct), M.money(r.d, true), r.sold ? "vendida" : M.pct(r.gainPct));
 
 const divs = M.dividends(read("dividendos"), cartera, read("operaciones")?.items, now, val.fx), sum = (st) => M.money(divs.filter((x) => x.state === st).reduce((a, x) => a + (x.mxn ?? 0), 0));
-if (divs.some((x) => x.state === "pendiente" || x.state === "pagado")) print(`\nDividendos desde el ${M.shortDate(cartera.desde)}, antes de impuestos: ${sum("pendiente")} por cobrar y ${sum("pagado")} pagados; no están en la cuenta`);
+if (divs.some((x) => x.state === "pendiente" || x.state === "pagado")) print(`\nDividendos, antes de impuestos: ${sum("pendiente")} por cobrar y ${sum("pagado")} pagados después de anotar el efectivo el ${M.shortDate(M.cashDay(cartera))}; no están en la cuenta${divs.some((x) => x.guess) ? `. Suponen títulos anteriores al ${M.shortDate(cartera.desde)}: ${divs.filter((x) => x.guess).map((x) => x.n).join(", ")}` : ""}`);
 for (const r of val.rows.filter((x) => x.div)) print(`${r.n} cotiza ${day} sin su dividendo de ${M.num(r.div.usd, 4)} USD (${r.div.ok} fuentes): ${M.pct(r.dPct)} en precio, ${M.pct(r.div.pct)} con él, ${M.money(r.div.mxn)} por cobrar`);
 
 const risk = read("riesgo"), z = read(`z${H}`), odds = read("pronosticos");
