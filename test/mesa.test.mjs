@@ -201,6 +201,8 @@ test("several sources: the majority decides, the official series rules volatilit
   assert.deepEqual(settle("KO", { yahoo: 95, nasdaq: 93.28 }), { c: 95, ok: ["yahoo"], no: ["nasdaq"] }); // one against one: nobody is confirmed
   assert.deepEqual(settle("^VIX", { yahoo: 20.37, fed: 17.76 }), { c: 17.76, ok: ["fed"], no: ["yahoo"] });
   assert.deepEqual(settle("^VIX", { yahoo: 17.35 }), { c: 17.35, ok: ["yahoo"], no: [] });
+  assert.deepEqual(settle("ALPEKA.MX", { yahoo: 14.29, bmv: 14.33 }), { c: 14.33, ok: ["yahoo", "bmv"], no: [] }); // the exchange's own closing price
+  assert.deepEqual(settle("ALPEKA.MX", { yahoo: 15, bmv: 14.33 }), { c: 14.33, ok: ["bmv"], no: ["yahoo"] });
   // Frankfurt fixed 20.03 when the market was at 20.02 and it closed at 19.95: they agree; at 19.80 they would not
   const s = { yahoo: 19.9534, banxico: 19.964, bce: 20.0315 };
   assert.deepEqual(settle("MXN=X", s, { banxico: 19.9646, bce: 20.0241 }), { c: 19.9534, ok: ["yahoo", "banxico", "bce"], no: [] });
@@ -265,6 +267,25 @@ s = sync.Sources({"KO": {}}, "")
 s.q = {"KO": {"2026-12-21": {"c": 50.0, "ok": ["nasdaq", "eodhd"], "no": ["yahoo"], "s": {}}, "2026-12-22": {"c": 103.0, "ok": ["yahoo"], "no": [], "s": {"yahoo": 103.0}}}}
 assert (s.agreed("KO", d[2]), s.agreed("KO", d[3]), s.agreed("PEP", d[3])) == (2, 1, 0)
 assert s.document("t")["q"]["KO"][0][:2] == ["2026-12-22", 103.0]
+saved = {"KO": [["2026-12-22", 103.0, {"yahoo": 103.0, "nasdaq": 103.1}], ["2026-12-21", 102.0, {"yahoo": 102.0}]], "FUERA": [["2026-12-22", 1.0, {"bmv": 1.0}]]}
+s = sync.Sources({"KO": {}}, "", {"nasdaq": {"KO": {"2026-12-22": 103.2}}}, saved)
+assert s.extra == {"nasdaq": {"KO": {"2026-12-22": 103.2}}, "bmv": {"FUERA": {"2026-12-22": 1.0}}}, s.extra  # what is given wins over what was saved
+lost = {x: v for x, v in raw.items() if x != d[3]}
+s.remember("KO", lost)
+assert lost[d[3]][0] == 103.0 and abs(lost[d[3]][1] / 103.0 - 92 / 102) < 1e-9, lost  # a close that Yahoo gave and then lost
+half = {x: (v[0] / 2, v[1] / 2) for x, v in raw.items() if x != d[3]}
+s.remember("KO", half)
+assert half[d[3]][0] == 51.5, half  # and a 2-for-1 split since then
+alone = {date(2026, 12, 17): (100.0, 90.0)}
+s.remember("KO", alone)
+assert list(alone) == [date(2026, 12, 17)], alone  # without a shared day there is no scale: nothing is filled
+quote = {"gmtoffset": -18000, "regularMarketTime": start + 23401, "regularMarketPrice": 104.0, "currentTradingPeriod": {"regular": {"start": start, "end": start + 23400}}}
+for clock, n in ((start + 3600, 3), (start + 30000, 4)):  # an empty bar takes the quote once the session has finished, not before
+    sync.time.time = lambda: clock
+    empty = {x: v for x, v in raw.items() if x != d[3]}
+    sync.Sources.last_close(empty, quote)
+    assert len(empty) == n and (n == 3 or empty[d[3]][0] == 104.0), empty
+s = sync.Sources({"KO": {}}, "")
 days = [date(2026, 1, x) for x in range(1, 13)]
 def fake(fn, uni, syms, since, mine=None, extra=None):
     other = {x.isoformat(): 100.0 for x in days}; other["2026-01-05"] = 110.0  # one wrong close

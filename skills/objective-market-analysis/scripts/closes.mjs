@@ -15,7 +15,8 @@
  *            dollar at noon. A day late; the dollar, once a week.
  *   tesoro   ^TNX (US Treasury).   banxico, bce   MXN=X, fixed at noon in Mexico and early in the afternoon in Frankfurt.
  *   bmv      .MX symbols: the closing price that the Mexican exchange publishes, for the latest session.
- * --extra adds closes found elsewhere (a connector, a page): {"eodhd": {"KO": {"2026-12-22": 93.28}}}.
+ * --extra adds closes found elsewhere (a connector, a page, an earlier run): {"eodhd": {"KO": {"2026-12-22": 93.28}}}. What a
+ * source answers now replaces what --extra says of it on the same day.
  * Do not add sources whose rules or servers refuse automatic reading: Stooq, CNBC, Cboe, Naver, Google News.
  *
  * The central banks fix the dollar at other hours of the day, so each is compared with the market price of its own hour (h).
@@ -47,7 +48,8 @@ export function tolerance(k) {
 }
 
 /** {c, ok, no} from {source: close}. The largest group of sources that agree wins; on a tie Yahoo's group stays, because the
- * rest of its history is the one in use, and `no` says that somebody disagrees. Official series decide on their own.
+ * rest of its history is the one in use, and `no` says that somebody disagrees. Official series, and the Mexican exchange for its
+ * own shares, decide on their own.
  * h = {source: the market price at the hour of that source's fixing}; without it, another hour is worth 1.2% of the dollar. */
 export function settle(k, s, h = {}) {
   const names = Object.keys(s).sort((a, b) => (RANK.indexOf(a) + 1 || 99) - (RANK.indexOf(b) + 1 || 99));
@@ -56,7 +58,7 @@ export function settle(k, s, h = {}) {
     return x && y ? Math.abs(x / y - 1) <= tolerance(k) : Math.abs(s[a] / s[b] - 1) <= 0.012;
   };
   const groups = names.map((a) => names.filter((b) => same(a, b)));
-  const boss = OFFICIAL[k] in s ? OFFICIAL[k] : null;
+  const own = k.endsWith(".MX") ? "bmv" : OFFICIAL[k], boss = own in s ? own : null; // the exchange that computes or trades it
   const ok = boss ? groups[names.indexOf(boss)] : groups.reduce((best, g) => (g.length > best.length ? g : best), []);
   return { c: s[boss ?? ok[0]], ok, no: names.filter((n) => !ok.includes(n)) };
 }
@@ -107,6 +109,9 @@ const SOURCES = {
         const d = iso((t + (r.meta.gmtoffset ?? 0)) * 1000), p = r.indicators.quote[0].close[i];
         if (p > 0 && t < live && d >= from) (out[k] ??= {})[d] = p;
       }
+      // Around midnight in New York it leaves the day's bar empty; its quote of a finished session is the close.
+      const m = r.meta, open = now / 1000 >= (s.start ?? 0) && now / 1000 < (s.end ?? 0), d = m.regularMarketTime ? iso((m.regularMarketTime + (m.gmtoffset ?? 0)) * 1000) : "";
+      if (!open && d >= from && m.regularMarketPrice > 0) (out[k] ??= {})[d] ??= m.regularMarketPrice;
     });
     return out;
   },
@@ -203,15 +208,16 @@ export async function closes(list, { since, extra = {}, yahoo = true } = {}) {
   for (const up of ["../../../dist", "../../../../dist"]) { try { ({ httpGet } = await import(pathToFileURL(path.resolve(here, up, "services/http.js")).href)); break; } catch { /* try the next location */ } }
   if (!httpGet) throw new Error("dist/ not found: run npm run build in the repo first.");
   const from = since ?? iso(Date.now() - 14 * DAY), get = (host, p, as = "json") => httpGet(host, p, { as }), px = { ...extra }, fallas = {}, hours = {};
+  const add = (name, got) => { px[name] = { ...px[name] }; for (const [k, days] of Object.entries(got)) px[name][k] = { ...px[name][k], ...days }; }; // over what --extra brought
   await Promise.all(Object.entries(SOURCES).filter(([n]) => yahoo || n !== "yahoo").map(async ([name, read]) => {
-    try { px[name] = { ...px[name], ...(await read(list, from, get, hours)) }; } catch (e) { fallas[name] = String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 140); }
+    try { add(name, await read(list, from, get, hours)); } catch (e) { fallas[name] = String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 140); }
   }));
   let r = join(structuredClone(px), hours);
   const newest = Object.values(px.nasdaq ?? {}).flatMap(Object.keys).sort().at(-1), lacks = ([k]) => isUs(k) && !px.nasdaq?.[k]?.[newest];
   const doubt = list.filter((x) => (isUs(x[0]) || NASDAQ_INDEX[x[0]]) && (lacks(x) || Object.values(r.q[x[0]] ?? {}).some((y) => y.no.includes("nasdaq") || (y.no.length && y.ok[0] === "nasdaq"))));
   if (newest && doubt.length) { // some of its servers answer with a price from earlier in the day, or with nothing: ask again before raising an alarm
     await new Promise((ok) => setTimeout(ok, 1500));
-    try { Object.assign(px.nasdaq, await SOURCES.nasdaq(doubt, from, get, hours)); r = join(px, hours); } catch { /* the first answer stands */ }
+    try { add("nasdaq", await SOURCES.nasdaq(doubt, from, get, hours)); r = join(px, hours); } catch { /* the first answer stands */ }
   }
   return { t: new Date().toISOString(), q: r.q, fallas, repetidos: r.repeated };
 }

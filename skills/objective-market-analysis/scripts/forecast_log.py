@@ -52,6 +52,10 @@ def closes(sym, start):
     for t, c in zip(ts, quote["close"]):
         if c is not None and not (open_from and t >= open_from):
             out[datetime.fromtimestamp(t + off, tz=timezone.utc).date().isoformat()] = float(c)
+    quoted, now = res["meta"].get("regularMarketTime"), datetime.now(timezone.utc).timestamp()
+    if quoted and res["meta"].get("regularMarketPrice") and not session.get("start", 0) <= now < session.get("end", 0):
+        # around midnight in New York the day's bar is empty: the quote of a finished session is its close
+        out.setdefault(datetime.fromtimestamp(quoted + off, tz=timezone.utc).date().isoformat(), float(res["meta"]["regularMarketPrice"]))
     return sorted(out.items())
 
 
@@ -128,10 +132,14 @@ def cmd_resolve(a):
         after = [(d, c) for d, c in px[k] if d > fc["start_date"]]
         if len(after) >= fc["horizon"]:
             due.append((fc, *after[fc["horizon"] - 1]))
-    seen = every_source({fc["symbol"] for fc, _, _ in due}, min(d for _, d, _ in due)) if due else {}
+    seen = every_source({fc["symbol"] for fc, _, _ in due}, min(fc["start_date"] for fc, _, _ in due)) if due else {}
     changed = waiting = 0
     for fc, d, c in due:
-        x = (seen or {}).get(fc["symbol"], {}).get(d) or {"c": c, "ok": ["yahoo"], "no": []}
+        days = (seen or {}).get(fc["symbol"], {})
+        both = sorted(x for x in {y for y, _ in px[(fc["symbol"], fc["start_date"])]} | set(days) if x > fc["start_date"])
+        if both[fc["horizon"] - 1] != d:  # one provider lacks a session: count with every date that somebody has
+            d = both[fc["horizon"] - 1]
+        x = days.get(d) or {"c": c, "ok": ["yahoo"], "no": []}
         if len(x["ok"]) < 2 and (x["no"] or (date.today() - date.fromisoformat(d)).days < 7):
             waiting += 1
             print(f"- #{fc['id']} espera otra fuente ({fc['symbol']}, {d}): {'no coinciden ' + str(x['s']) if x['no'] else 'solo la tiene ' + x['ok'][0]}")

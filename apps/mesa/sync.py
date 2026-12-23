@@ -165,8 +165,13 @@ def other_sources(fn, uni, syms, since, mine=None, extra=None):
 class Sources:
     """Replaces and confirms Yahoo's closes before anything is computed with them."""
 
-    def __init__(self, uni, out, extra=None):
-        self.uni, self.out, self.extra, self.q, self.fallas = uni, out, extra, {}, {}
+    def __init__(self, uni, out, extra=None, saved=None):
+        self.uni, self.out, self.extra, self.saved, self.q, self.fallas = uni, out, dict(extra or {}), saved or {}, {}, {}
+        for k, rows in self.saved.items():  # some sources only publish the current day, so what they said before is kept
+            for d, _, s, *_ in rows:
+                for src, p in s.items():
+                    if src != "yahoo":
+                        self.extra.setdefault(src, {}).setdefault(k, {}).setdefault(d, p)
 
     @staticmethod
     def finished(raw, meta):
@@ -175,10 +180,36 @@ class Sources:
         end = datetime.fromtimestamp(s["start"] + meta.get("gmtoffset", 0), tz=timezone.utc).date() if time.time() < s.get("end", 0) else date.max
         return [d for d in sorted(raw) if d < end]
 
+    @staticmethod
+    def last_close(raw, meta):
+        """Around midnight in New York Yahoo leaves the day's bar empty, and some days stay so: its quote of a finished session is the
+        close."""
+        s, t = (meta.get("currentTradingPeriod") or {}).get("regular") or {}, meta.get("regularMarketTime")
+        if raw and t and meta.get("regularMarketPrice") and not s.get("start", 0) <= time.time() < s.get("end", 0):
+            day = datetime.fromtimestamp(t + meta.get("gmtoffset", 0), tz=timezone.utc).date()
+            if day not in raw:
+                near = raw[max(raw)]
+                raw[day] = (meta["regularMarketPrice"], meta["regularMarketPrice"] * near[1] / near[0])
+
+    def remember(self, k, raw):
+        """Closes Yahoo gave on their day and has since lost, from the app's saved document, on today's scale (a split may have come after)."""
+        mine = {date.fromisoformat(r[0]): r[2]["yahoo"] for r in self.saved.get(k, []) if "yahoo" in r[2]}
+        scale = next((raw[d][0] / p for d, p in mine.items() if d in raw), None)
+        for d, p in mine.items():
+            if scale and d not in raw:
+                near = raw[max(raw)]
+                raw[d] = (p * scale, p * scale * near[1] / near[0])
+
     def apply(self, raw, meta):
         fx, today = "MXN=X", datetime.now(NY).date()
+        for k in raw:
+            if k != fx:
+                self.remember(k, raw[k])
+                self.last_close(raw[k], meta.get(k, {}))
         since, old = today - timedelta(days=14), other_sources(os.path.join(self.out, "oficial.json"), self.uni, OFFICIAL, date(1998, 1, 1), extra=self.extra)[0]
         for k in OFFICIAL:
+            if k == fx:  # today's fixing in Frankfurt is not a close
+                old[k] = {d: x for d, x in old.get(k, {}).items() if d < today.isoformat() or "yahoo" in x["s"]}
             days = {date.fromisoformat(d): (x["c"], x["c"]) for d, x in old.get(k, {}).items()}
             if len(days) > 2000:
                 raw[k] = days if k == fx else {**raw.get(k, {}), **days}
@@ -189,14 +220,15 @@ class Sources:
             self.fxc, self.fxnow = fx_closes()
             raw[fx] = {**raw.get(fx, {}), **{d: (v, v) for d, v in self.fxc.items()}}
         mine = {k: {d.isoformat(): raw[k][d][0] for d in self.finished(raw[k], meta.get(k, {})) if d >= since} for k in raw if k in self.uni and k != fx}
-        self.q, self.fallas = other_sources(os.path.join(self.out, "recientes.json"), self.uni, list(mine), since, mine, self.extra)
+        q, self.fallas = other_sources(os.path.join(self.out, "recientes.json"), self.uni, list(mine), since, mine, self.extra)
+        self.q = {k: v for k, v in q.items() if k in mine}
         self.q[fx] = {d: x for d, x in old.get(fx, {}).items() if d >= since.isoformat()}
         for k, days in self.q.items():
             for d, x in days.items():
                 day, had = date.fromisoformat(d), raw[k].get(date.fromisoformat(d))
                 if x["no"]:
                     print(f"NO COINCIDEN {k} {d}: " + ", ".join(f"{s} {p:g}" for s, p in x["s"].items()) + f". Se usa {x['c']:g}" + ("" if len(x["ok"]) > 1 else ", sin confirmar"))
-                if k != fx and (had is None or "yahoo" in x["no"]):  # a day Yahoo left empty, or a close that the others contradict
+                if k != fx and (had is None or "yahoo" in x["no"] or k.endswith(".MX")):  # empty in Yahoo, contradicted, or the exchange's own
                     near = had or raw[k][max(raw[k])]
                     raw[k][day] = (x["c"], near[1] * x["c"] / near[0] if had else x["c"] * near[1] / near[0])
 
@@ -541,7 +573,7 @@ def main():
     ap.add_argument("--cetes", type=float, default=6.35, help="28-day Cetes, last auction (Tuesdays); 6.35 is that of 2026-12-22")
     ap.add_argument("--prima", type=float, default=4.5)
     ap.add_argument("--extra", help="closes from a connector, to settle a NO COINCIDEN")
-    ap.add_argument("--fuentes", help="the fuentes document already saved, to keep its ten-year check")
+    ap.add_argument("--fuentes", help="the fuentes document already saved: its ten-year check is kept, and its closes fill the days Yahoo has lost")
     a = ap.parse_args()
     out = a.salida
     cache = os.path.join(out, "cache")
@@ -552,7 +584,8 @@ def main():
     uni = json.load(open(os.path.join(HERE, "universo.json")))["simbolos"]
     t0 = time.time()
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    src = Sources(uni, out, json.load(open(a.extra)) if a.extra else None)
+    known = json.load(open(a.fuentes)) if a.fuentes else {}
+    src = Sources(uni, out, json.load(open(a.extra)) if a.extra else None, known.get("q"))
     m = Model(uni, cache, a.cetes, a.prima, src)
     today = m.cal[-1]
     due = {str(h): add_sessions(today, h) for h in (20, 125)}
@@ -600,7 +633,7 @@ def main():
             ser[s] = [None if x is None else float(f"{x:.5g}") for x in v]
     save("series", dict(t=now, fechas=[d.isoformat() for d in days], s=ser))
     fxc, fxnow = src.fxc, src.fxnow
-    past = history_check(src, m.raw, uni) if a.z else (json.load(open(a.fuentes)).get("historia") if a.fuentes else None)
+    past = history_check(src, m.raw, uni) if a.z else known.get("historia")
     save("fuentes", src.document(now, past))
     q = {}
     for s in uni:

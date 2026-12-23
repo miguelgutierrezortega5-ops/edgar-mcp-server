@@ -28,6 +28,8 @@ task ids live in the app's own database. To find the app from any session, list 
   exchange, the Treasury, Banco de México, the ECB and the Fed; the page adds Google and FMP. The majority decides. Each symbol's
   sheet lists who said what, and Cartera sums it up. The dollar and Cboe's indices come from official series, because Yahoo's
   daily dollar is a day late and its VIX has wrong days. `--z` repeats the comparison over ten years.
+  Some nights Yahoo leaves the day's close empty, or loses it for good, and the Mexican exchange only publishes the current day: the
+  closes already saved in `mercado/fuentes` (`--fuentes`) fill those gaps, so always pass that document.
 - **Fallback:** the prices saved by the last session (`cotiz`). Every screen says which one it is using and its hour.
 - **Day's change:** units held since the previous close × (price × dollar now − previous close × dollar at that close),
   plus what was bought or sold today at the price paid. The dollar at the close comes from `cierres`.
