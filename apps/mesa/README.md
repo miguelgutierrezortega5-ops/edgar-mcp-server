@@ -33,6 +33,11 @@ task ids live in the app's own database. To find the app from any session, list 
 - **Fallback:** the prices saved by the last session (`cotiz`). Every screen says which one it is using and its hour.
 - **Day's change:** units held since the previous close × (price × dollar now − previous close × dollar at that close),
   plus what was bought or sold today at the price paid. The dollar at the close comes from `cierres`.
+- **Dividends:** from Yahoo and Nasdaq (the skill's `dividends.mjs`). On the ex-date a share trades without its dividend, and some
+  sources lower the previous close by that amount while others do not: `asTraded` puts back the price it did close at, so the change
+  in pesos is what the account lost, and the dividend is shown apart as money owed. A limit counts the change with the dividend. Each
+  one belongs to whoever held the share the day before; they are not in the total until the person updates the cash. Dates marked
+  as estimated repeat last year's (within 7 days in 95% of 1,013 cases of ten years); irregular payers get none.
 - **Simulator:** 20 or 125-session windows since 2008 on common dates, in pesos, rescaled to today's volatility (half
   history, half options). All stocks get the same expected return. `engine.js` reproduces `sync.py` to the peso.
 - **Backtest:** with today's holdings, `sync.py` repeats the simulator on one date every 20 (and 125) sessions since 2011, with
@@ -52,6 +57,7 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 | --- | --- | --- |
 | `mercado/riesgo`, `pronosticos`, `historial`, `series` | `sync.py` | Volatilities and drifts (and `prueba`, the backtest of the current holdings), index odds, forecast log and score, one year of closes |
 | `mercado/fuentes` | `sync.py` | `q: {SYMBOL: [[date, close, {source: price}, {source: market price at that source's hour}?], the day before]}`, `historia` (the ten-year comparison), `fallas` |
+| `mercado/dividendos` | `sync.py` | `d: {SYMBOL: [[ex-date, {source: dollars per share}, payment date or null, note?], ...]}`, `sig: {SYMBOL: [estimated ex-date, dollars or null]}`. A session may add the payment date or a `sec` amount from the company's own notice: later runs keep it |
 | `mercado/termometro`, `titulares` | `entorno.mjs` | Gauges with value, percentile, source and date; headlines and SEC filings by symbol |
 | `mercado/noticias` | session | `items: [{t, x: text in Spanish, k?: symbols, m: [{n: outlet, u: link}]}]`. Only facts with two outlets or an official source |
 | `mercado/agenda` | session | `items: [{t: ISO instant or f: date, n, nota?, k?: symbol(s), conf?: false}]` |
@@ -70,14 +76,19 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 ```bash
 D=<a directory outside the repository>
 # 1. save cartera, operaciones and cierres from the database into $D (ArtifactData get, out_dir)
-python3 apps/mesa/sync.py --salida $D/sal --cartera $D/cartera.json --operaciones $D/operaciones.json --cierres $D/cierres.json --fuentes $D/fuentes.json
+python3 apps/mesa/sync.py --salida $D/sal --cartera $D/cartera.json --operaciones $D/operaciones.json --cierres $D/cierres.json --fuentes $D/fuentes.json --dividendos $D/dividendos.json
 node apps/mesa/entorno.mjs --salida $D/sal                # then read $D/sal/lectura.txt and write noticias.json
 node apps/mesa/resumen.mjs $D [--mover EF:SPY:10000]      # the same numbers the app shows, to write an alert or an answer
-# 2. write riesgo, pronosticos, historial, series, fuentes, termometro, titulares, noticias (mercado) and cotiz, cierres
+# 2. write riesgo, pronosticos, historial, series, fuentes, dividendos, termometro, titulares, noticias (mercado) and cotiz, cierres
 #    (data/users/me) in one ArtifactData batch
 ```
 
-When `sync.py` prints `NO COINCIDEN`, get the close from a third source (EODHD's connector covers Mexico and Korea too), save it as
+**In a scheduled run nobody is there to answer.** Use only this repository's scripts, web search, page reading and the `Artifact`
+tools. Call no data connector (EODHD, FMP, Fiscal.ai, Alpha Vantage, TipRanks, Drive) and no tool that manages scheduled tasks: one that
+asks for approval stops the run, and the alert is never sent. If the session restarts halfway, go on from the last finished step. The
+alert goes to the app and to the phone before anything that could wait.
+
+When `sync.py` prints `NO COINCIDEN`, get the close from a third source (the exchange's page; with the person present, EODHD's connector covers Mexico and Korea too), save it as
 `{"eodhd": {"SYMBOL": {"2026-12-22": 14.33}}}` and run it again with `--extra`. Do not write `cierres` for a day in dispute.
 
 The forecast log lives in `calibration/forecasts.jsonl`, and each session commits it to its own branch. `sync.py` joins the logs of

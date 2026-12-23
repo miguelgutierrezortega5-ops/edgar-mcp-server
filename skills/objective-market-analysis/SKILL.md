@@ -171,6 +171,8 @@ Use the **"sin deriva ⚠ref"** row as the forward reference. It removes the pas
 - Helpers for routine checks:
   - `python3 scripts/portfolio_value.py cartera.json` values the account. Keep the file outside the repository: it holds the user's positions.
   - `node scripts/quote.mjs --since 2026-10-23 SYM...` gives last prices including pre- and after-market, next to Nasdaq's own live price. Confirm elsewhere what it marks "sin segunda fuente" (S&P 500, VIX, dollar, Asia, Mexico).
+  - `node scripts/dividends.mjs KO SPY:etf` gives ex-dates, amounts and payment dates from two sources, the cut of today's ex-dates
+    included. A fall of the size of the dividend on that day is not a loss: say both changes.
   - `node scripts/signals.mjs --batch '[["tool",{...}]]'` calls market-signals-mcp from the shell (needs `npm run build`).
 
 ### 5. Fear and herding as numbers

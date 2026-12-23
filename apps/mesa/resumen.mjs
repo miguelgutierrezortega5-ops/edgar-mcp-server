@@ -3,7 +3,7 @@
  * The app's numbers in the terminal, from the same engine, so that a written alert and the screen never disagree.
  *
  * Usage: node apps/mesa/resumen.mjs DIR [--mover DE:A:PESOS ...] [--sesiones 20|125]
- *   DIR holds what sync.py and entorno.mjs wrote (riesgo, cotiz, pronosticos, fuentes, termometro, z20, z125) and the app's own documents
+ *   DIR holds what sync.py and entorno.mjs wrote (riesgo, cotiz, pronosticos, fuentes, dividendos, termometro, z20, z125) and the app's own documents
  *   (cartera, cierres, operaciones, config, agenda), as .json files in DIR or in any folder below it.
  *   --mover simulates changes: KEY or EF (cash), e.g. --mover EF:SPY:10000 --mover NVDA:EF:5000
  */
@@ -36,7 +36,7 @@ function read(name, need = false) {
 
 const now = Date.now(), mk = M.market(now), cartera = read("cartera", true), quotes = M.readSaved(read("cotiz", true)), config = read("config");
 const prior = (read("cierres")?.dias ?? []).filter((d) => d.d < mk.day).at(-1), fxPrev = prior && M.sessionsBetween(prior.d, mk.day) <= 1 ? prior.fx : quotes[M.FX]?.prev;
-const trades = (read("operaciones")?.items ?? []).map((o) => o.op).filter((o) => o?.f === mk.day), val = M.value(cartera, quotes, fxPrev, mk.day, trades);
+const trades = (read("operaciones")?.items ?? []).map((o) => o.op).filter((o) => o?.f === mk.day), val = M.value(cartera, quotes, fxPrev, mk.day, trades, M.cutsOn(read("dividendos"), mk.day));
 const row = (...c) => print(`| ${c.join(" | ")} |`), day = mk.isToday ? "hoy" : `el ${M.weekday(mk.day)} ${M.shortDate(mk.day)}`;
 
 print(`Bolsa ${mk.open ? "abierta" : "cerrada"}. Precios: ${M.when({ t: new Date(val.newest ?? now).toISOString() }, now)}. Dólar ${M.num(val.fx, 3)}`);
@@ -44,6 +44,10 @@ print(`Cuenta ${M.money(val.total)}: ${M.money(val.d, true)} (${M.pct(val.dPct, 
 print(`Invertido ${M.money(val.inv)}, efectivo ${M.money(val.cash)}, ganancia ${M.money(val.gain, true)} (${M.pct(val.gain / val.cost)})${val.missing.length ? `; sin precio: ${val.missing.join(", ")}` : ""}\n`);
 row("Posición", "Valor", "Peso", "Cambio", "Efecto", "Ganancia"); row("---", "---", "---", "---", "---", "---");
 for (const r of [...val.rows, ...val.closed].sort((a, b) => a.d - b.d)) row(`${r.k} ${r.n}`, M.money(r.v), M.pct(r.w ?? 0, 1, false), M.pct(r.dPct), M.money(r.d, true), r.sold ? "vendida" : M.pct(r.gainPct));
+
+const divs = M.dividends(read("dividendos"), cartera, read("operaciones")?.items, now, val.fx), sum = (st) => M.money(divs.filter((x) => x.state === st).reduce((a, x) => a + (x.mxn ?? 0), 0));
+if (divs.some((x) => x.state === "pendiente" || x.state === "pagado")) print(`\nDividendos desde el ${M.shortDate(cartera.desde)}, antes de impuestos: ${sum("pendiente")} por cobrar y ${sum("pagado")} pagados; no están en la cuenta`);
+for (const r of val.rows.filter((x) => x.div)) print(`${r.n} cotiza ${day} sin su dividendo de ${M.num(r.div.usd, 4)} USD (${r.div.ok} fuentes): ${M.pct(r.dPct)} en precio, ${M.pct(r.div.pct)} con él, ${M.money(r.div.mxn)} por cobrar`);
 
 const risk = read("riesgo"), z = read(`z${H}`), odds = read("pronosticos");
 if (risk && z) {
@@ -78,5 +82,5 @@ if (proof) print(`\nFuentes: ${ev.length - alone.length} de ${ev.length} posicio
 const far = (read("termometro")?.items ?? []).filter((x) => x.q !== null && (x.q >= 0.9 || x.q <= 0.1));
 if (far.length) print(`Termómetro en extremos: ${far.map((x) => `${x.n} ${x.v} (más alto que en ${Math.round(x.q * 100)} de cada 100 ${x.base}; ${x.s}, ${M.shortDate(x.d)})`).join("; ")}`);
 const gap = prior && M.sessionsBetween(prior.d, mk.day) === 1 ? M.mismatch(val, prior, read("operaciones")?.items) : null;
-const alerts = M.attention({ val, quotes, limits: config?.umbrales, agenda: read("agenda"), now, mk, gap, proof });
+const alerts = M.attention({ val, quotes, limits: config?.umbrales, agenda: { items: [...(read("agenda")?.items ?? []), ...M.dividendDates(divs, now)] }, now, mk, gap, proof });
 print(`\nAtención:\n${alerts.map((a) => `- [${a.lvl}] ${a.txt}`).join("\n") || "- nada"}`);

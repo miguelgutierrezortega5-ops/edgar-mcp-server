@@ -131,7 +131,7 @@ globalThis.Mesa = (() => {
   }
 
   // ---------- How many sources say the same ----------
-  const SOURCES = { google: "Google Finance", yahoo: "Yahoo", nasdaq: "Nasdaq", bmv: "Bolsa Mexicana (BMV)", fed: "Reserva Federal", tesoro: "Tesoro de EE. UU.", banxico: "Banxico", bce: "Banco Central Europeo", fmp: "FMP", sic: "Precio en México (SIC)", eodhd: "EODHD", fiscal: "Fiscal.ai" };
+  const SOURCES = { google: "Google Finance", yahoo: "Yahoo", nasdaq: "Nasdaq", bmv: "Bolsa Mexicana (BMV)", fed: "Reserva Federal", tesoro: "Tesoro de EE. UU.", banxico: "Banxico", bce: "Banco Central Europeo", fmp: "FMP", sic: "Precio en México (SIC)", sec: "Reporte a la SEC", eodhd: "EODHD", fiscal: "Fiscal.ai" };
   /** Largest gap between two closes that count as the same; closes.mjs uses these figures too. */
   const near = (k) => (k === FX ? 0.004 : k === "^TNX" || /^\^(VIX|VXN)/.test(k) ? 0.012 : k.startsWith("^") ? 0.002 : 0.003);
   const bell = (d) => instant(d, EARLY.has(d) ? "13:00:00" : "16:00:00", NY);
@@ -153,6 +153,63 @@ globalThis.Mesa = (() => {
     }
     if (f?.p > 0 && f.t >= end - 60e3 && f.t < (k === FX ? end + 20 * 60e3 : instant(shift(d, 1), "09:30:00", NY))) put("fmp", f.p);
     return { d, c, list, n: list.filter((x) => x.ok).length };
+  }
+
+  // ---------- Dividends (mercado/dividendos: {d: {KEY: [[ex-date, {source: dollars}, payment date, note], ...]}, sig: {KEY: [ex-date, dollars]}}) ----------
+  /** Dollars per share of a dividend and how many sources agree. A foreign company pays in its own currency and each source converts it
+   * on a different day, so 5% apart is the same. */
+  function payout([ex, s, pay, note]) {
+    const usd = s.nasdaq ?? s.sec ?? s.yahoo ?? Object.values(s)[0];
+    return { ex, usd, pay: pay ?? null, note: note ?? null, ok: Object.values(s).filter((x) => Math.abs(x / usd - 1) <= 0.05).length, of: Object.keys(s).length };
+  }
+  /** {KEY: payout} of what left the price on a session: from that day on the share trades without it. */
+  const cutsOn = (doc, day) => Object.fromEntries(Object.entries(doc?.d ?? {}).flatMap(([k, rows]) => rows.filter((r) => r[0] === day).map((r) => [k, payout(r)])));
+  /** That day some sources lower the previous close by the dividend. This puts back the price it did close at (`doc` = mercado/fuentes),
+   * so that the change in pesos is what the account really lost or gained. */
+  function asTraded(quotes, doc, cuts) {
+    let out = quotes;
+    for (const [k, x] of Object.entries(cuts ?? {})) {
+      const q = quotes?.[k], [d, c] = (doc?.q?.[k] ?? []).find((r) => r[0] < x.ex) ?? [];
+      if (q?.prev > 0 && c > 0 && d === shift(x.ex, -1) && Math.abs(q.prev + x.usd - c) < Math.abs(q.prev - c)) out = { ...out, [k]: { ...q, prev: c } };
+    }
+    return out;
+  }
+  /** The portfolio at the close of a day: undoes, newest first, every change made after it (holdings_on in sync.py). */
+  function heldOn(cartera, ops, d) {
+    let cur = cartera;
+    for (const o of ops ?? []) {
+      if (o.op?.f ? o.op.f <= d : Date.parse(o.t) <= bell(d)) break;
+      cur = o.antes ?? cur;
+    }
+    return cur;
+  }
+  /** Dividends of the account, before taxes and at today's dollar, latest ex-date first: {k, n, ex, pay, usd, ok, of, note, q, mxn, state}.
+   * A dividend belongs to whoever held the share at the close before its ex-date, so past ones count from the first day on record.
+   * state: "estimado" (guessed from last year's calendar), "anunciado" (still in the price), "pendiente" or "pagado". */
+  function dividends(doc, cartera, ops, now, fx) {
+    const today = dateIn(now, NY), first = cartera?.desde ?? today, out = [], count = (c, k) => (c?.posiciones ?? []).filter((p) => p.k === k).reduce((a, p) => a + (Number(p.q) || 0), 0);
+    const names = new Map([cartera, ...(ops ?? []).map((o) => o.antes)].flatMap((c) => c?.posiciones ?? []).map((p) => [p.k, p.n ?? p.k]));
+    for (const [k, n] of names) {
+      const put = (x, q, state) => { if (q > 0) out.push({ k, n, ...x, q, mxn: x.usd > 0 && fx > 0 ? q * x.usd * (isUsd(k) ? fx : 1) : null, state }); };
+      for (const r of doc?.d?.[k] ?? []) {
+        const x = payout(r);
+        if (x.ex > today) put(x, count(cartera, k), "anunciado");
+        else if (x.ex > first) put(x, count(heldOn(cartera, ops, shift(x.ex, -1)), k), (x.pay ?? iso(Date.parse(x.ex) + 60 * DAY)) <= today ? "pagado" : "pendiente");
+      }
+      const g = doc?.sig?.[k];
+      if (g && g[0] > today) put({ ex: g[0], usd: g[1], pay: null, note: null, ok: 0, of: 0 }, count(cartera, k), "estimado");
+    }
+    return out.sort((a, b) => (a.ex < b.ex ? 1 : -1));
+  }
+  /** Agenda entries for them: the day a share stops carrying its dividend and the day it is paid. */
+  function dividendDates(list, now, days = 60) {
+    const today = dateIn(now, NY), end = iso(now + days * DAY), out = [];
+    for (const x of list) {
+      const each = x.usd > 0 ? `${num(x.usd, 2)} dólares por título` : "monto por anunciar", mine = x.mxn > 0 ? `Unos ${money(x.mxn)} antes de impuestos.` : "";
+      if ((x.state === "anunciado" || x.state === "estimado") && x.ex <= end) out.push({ f: x.ex, k: x.k, n: `${x.n} reparte dividendo: ${each}`, nota: `Le toca a quien la tenga desde el día anterior. ${mine}`.trim(), ...(x.state === "estimado" ? { conf: false } : {}) });
+      if (x.pay && x.pay >= today && x.pay <= end && x.state !== "estimado") out.push({ f: x.pay, k: x.k, n: `${x.n} paga su dividendo`, nota: `${mine}${x.note ? ` ${x.note}` : ""}`.trim() });
+    }
+    return out;
   }
 
   /** Who confirms the price on screen at this moment: FMP, and the same share in Mexico (SIC) converted to dollars. */
@@ -192,11 +249,12 @@ globalThis.Mesa = (() => {
   const isUsd = (k) => !k.endsWith(".MX");
 
   /** Values the portfolio. fxPrev: USD/MXN at the close before `day`, so that the day's change includes the dollar.
-   * trades: purchases and sales made on `day`; what was bought counts from the price paid, not from the previous close. */
-  function value(cartera, quotes, fxPrev, day, trades = []) {
+   * trades: purchases and sales made on `day`; what was bought counts from the price paid, not from the previous close.
+   * cuts: dividends that left the price on `day` (cutsOn). They are not in the total until they are paid; each row says so in `div`. */
+  function value(cartera, quotes, fxPrev, day, trades = [], cuts = {}) {
     const fx = quotes[FX]?.p > 0 ? quotes[FX].p : null;
     const cash = Number(cartera?.efectivo) || 0;
-    const t = { cash, inv: 0, cost: 0, dPrice: 0, dFx: 0, sic: 0, sicN: 0, fx, fxPrev: fxPrev ?? fx, missing: [], oldest: null, newest: null }, net = {};
+    const t = { cash, inv: 0, cost: 0, dPrice: 0, dFx: 0, div: 0, sic: 0, sicN: 0, fx, fxPrev: fxPrev ?? fx, missing: [], oldest: null, newest: null }, net = {};
     for (const o of trades) {
       const n = (net[o.k] ??= { q: 0, m: 0, n: o.n }), s = o.tipo === "compra" ? 1 : -1;
       n.q += s * o.q; n.m += s * o.mxn;
@@ -215,10 +273,11 @@ globalThis.Mesa = (() => {
       const prev = traded && q.prev > 0 ? q.prev : q.p;
       const n = net[p.k] ?? { q: 0, m: 0 }, q0 = Math.max(0, qty - n.q); // q0: units held since the previous close
       const v = qty * q.p * f, df = q0 * prev * (f - f0), dp = v - q0 * prev * f0 - n.m - df;
-      t.inv += v; t.dPrice += dp; t.dFx += df;
+      const cut = traded && q0 > 0 ? cuts[p.k] : null, div = cut ? { ...cut, mxn: q0 * cut.usd * f, pct: (q.p + cut.usd) / prev - 1 } : null;
+      t.inv += v; t.dPrice += dp; t.dFx += df; t.div += div?.mxn ?? 0;
       if (q.sic > 0) { t.sic += qty * q.sic; t.sicN++; } else t.sic += v;
       if (q.t) { t.oldest = Math.min(t.oldest ?? q.t, q.t); t.newest = Math.max(t.newest ?? q.t, q.t); }
-      return { ...p, q: qty, c: cost, v, dp, df, d: dp + df, dPct: q.p / prev - 1, gain: v - cost, gainPct: cost ? v / cost - 1 : null, quote: q, traded };
+      return { ...p, q: qty, c: cost, v, dp, df, d: dp + df, dPct: q.p / prev - 1, gain: v - cost, gainPct: cost ? v / cost - 1 : null, quote: q, traded, div };
     });
     // Positions sold out during the day still moved the account.
     t.closed = Object.entries(net).filter(([k, n]) => n.q < 0 && !t.rows.some((r) => r.k === k) && quotes[k]?.p > 0).map(([k, n]) => {
@@ -414,7 +473,10 @@ globalThis.Mesa = (() => {
     const move = (k) => { const q = quotes[k]; return q?.p > 0 && q.prev > 0 && (!q.t || dateIn(q.t, q.zone ?? NY) >= mk.day) ? q.p / q.prev - 1 : null; };
     const add = (lvl, txt, k) => out.push({ lvl, txt, k });
     if (val && Math.abs(val.dPct) * 100 >= u.cuenta) add("urgente", `Tu cuenta se movió ${pct(val.dPct)} ${day}: ${money(val.d, true)}.`);
-    for (const r of val?.rows ?? []) if (r.dPct !== null && Math.abs(r.dPct) * 100 >= u.posicion) add("urgente", `${r.n} se movió ${pct(r.dPct)} ${day}: ${money(r.d, true)} en tu cuenta.`, r.k);
+    for (const r of val?.rows ?? []) {
+      const ch = r.div ? r.div.pct : r.dPct; // a dividend that leaves the price is not a fall
+      if (ch !== null && Math.abs(ch) * 100 >= u.posicion) add("urgente", `${r.n} se movió ${pct(ch)} ${day}${r.div ? ", contando su dividendo" : ""}: ${money(r.d + (r.div?.mxn ?? 0), true)} en tu cuenta.`, r.k);
+    }
     const sox = move("^SOX");
     if (sox !== null && Math.abs(sox) * 100 >= u.sox) add("urgente", `El índice de chips se movió ${pct(sox)} ${day}.`, "^SOX");
     if (val?.fx && val.fxPrev && Math.abs(val.fx / val.fxPrev - 1) * 100 >= u.usd) add("urgente", `El dólar se movió ${pct(val.fx / val.fxPrev - 1)} ${day}, a ${num(val.fx, 2)}.`, FX);
@@ -495,6 +557,6 @@ globalThis.Mesa = (() => {
     return h < 36 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
   }
 
-  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
+  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, payout, cutsOn, asTraded, heldOn, dividends, dividendDates, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
     standing, share, bands, attention, upcoming, stop, num, money, pct, prob, outOf, weekday, shortDate, clock, when, cap, ago, get zone() { return zone; }, set zone(z) { zone = z; } };
 })();

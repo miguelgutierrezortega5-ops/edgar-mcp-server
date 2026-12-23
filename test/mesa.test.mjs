@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { test } from "node:test";
 
 import { closeDate, instant, join, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
+import { cut, expected, quoted } from "../skills/objective-market-analysis/scripts/dividends.mjs";
 
 await import("../apps/mesa/engine.js");
 const M = globalThis.Mesa;
@@ -297,4 +298,80 @@ assert (r["n"], r["malos"], r["ajustes"], r["lista"][0][:2]) == (12, 1, 1, ["KO"
 print("ok")
 `;
   assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");
+});
+
+test("dividends tool: the previous close as Nasdaq adjusts it, the cut of the ex-date and the next date", () => {
+  const block = (lastSalePrice, netChange, lastTradeTimestamp) => ({ lastSalePrice, netChange, lastTradeTimestamp });
+  const during = quoted({ primaryData: block("$16.37", "+0.2105", "Dec 23, 2026 12:50 PM ET"), secondaryData: null });
+  assert.deepEqual([during[0], during[1].toFixed(4)], ["2026-12-23", "16.1595"]);
+  const after = quoted({ primaryData: block("$16.3269", "-0.0231", "Dec 23, 2026 4:44 PM ET"), secondaryData: block("$16.35", "+0.1905", "Closed at Dec 23, 2026 4:00 PM ET") });
+  assert.deepEqual([after[0], after[1].toFixed(4)], ["2026-12-23", "16.1595"]); // the change after hours is against today's close: not that one
+  assert.equal(quoted({ primaryData: block("$16.32", "-0.03", "Dec 23, 2026 4:44 PM ET"), secondaryData: null }), null);
+  assert.equal(quoted({ primaryData: block("$16.32", "-0.03", "Dec 24, 2026 8:10 AM ET"), secondaryData: null }), null);
+  assert.equal(quoted({ primaryData: block("$16.32", "", "Dec 23, 2026 12:50 PM ET") }), null);
+  assert.deepEqual([cut(16.58, 16.1595), cut(93.28, 93.28), cut(93.28, 93.2799), cut(100, 50), cut(16.58, 0)], [0.4205, null, null, null, null]);
+  const paid = (list) => list.map(([d, x]) => [d, x ?? 0.5]), regular = paid([["2025-03-14"], ["2025-06-13"], ["2025-09-15"], ["2025-11-28"], ["2026-03-13"], ["2026-06-15"], ["2026-09-15"], ["2026-12-01", 0.53]]);
+  assert.deepEqual(expected(regular, "2026-12-23"), ["2027-03-12", 0.53]);
+  assert.deepEqual(expected(regular, "2026-12-01")[0], "2027-03-12"); // the day it is paid, the next one is not that same payment
+  assert.equal(expected(paid([["2025-04-17"], ["2025-08-26"], ["2026-04-24"], ["2026-06-03"], ["2026-12-09"]]), "2026-12-23"), null);
+  assert.deepEqual(expected([["2024-12-16", 1.6], ["2025-06-16", 0.8], ["2025-12-16", 1.6], ["2026-06-15", 0.5], ["2026-12-15", 4.4]], "2026-12-23"), ["2027-06-14", null]);
+  assert.equal(expected([], "2026-12-23"), null);
+});
+
+test("dividends of the account: who is entitled, what left the price today and no false alarm", () => {
+  const doc = { d: { VALE: [["2026-12-23", { yahoo: 0.42, nasdaq: 0.4205 }, "2027-03-01", "En dos partes."], ["2026-12-09", { yahoo: 0.408, sec: 0.4239 }, "2026-12-31"], ["2026-11-20", { yahoo: 1 }, "2026-12-01"]], PEP: [["2026-12-11", { yahoo: 0.5 }, "2026-12-18"], ["2027-01-05", { nasdaq: 0.53 }, "2027-01-20"]] }, sig: { PEP: ["2027-03-12", 0.53], VALE: ["2027-04-23", null] } };
+  assert.deepEqual(M.payout(["x", { yahoo: 0.408, sec: 0.4239 }]), { ex: "x", usd: 0.4239, pay: null, note: null, ok: 2, of: 2 });
+  assert.equal(M.payout(["x", { yahoo: 0.3, nasdaq: 0.42 }]).ok, 1);
+  const cuts = M.cutsOn(doc, "2026-12-23");
+  assert.deepEqual(Object.keys(cuts), ["VALE"]);
+  const closes = { q: { VALE: [["2026-12-22", 16.58, {}], ["2026-12-21", 16.41, {}]] } }, q = (prev) => ({ VALE: { p: 16.35, prev, t: Date.parse("2026-12-23T18:00:00Z"), zone: M.NY } });
+  assert.equal(M.asTraded(q(16.16), closes, cuts).VALE.prev, 16.58); // Google lowers the previous close: the account did have 16.58
+  const same = q(16.58);
+  assert.equal(M.asTraded(same, closes, cuts), same);
+  assert.equal(M.asTraded(q(16.16), { q: { VALE: [["2026-12-21", 16.58, {}]] } }, cuts).VALE.prev, 16.16); // an older close proves nothing
+  const pf = { efectivo: 1000, desde: "2026-12-04", posiciones: [{ k: "VALE", n: "Vale", q: 10, c: 3000 }, { k: "PEP", n: "Pepsi", q: 2, c: 3000 }] };
+  const quotes = { ...q(16.58), PEP: { p: 93, prev: 93, t: Date.parse("2026-12-23T18:00:00Z"), zone: M.NY }, [M.FX]: { p: 20, prev: 20 } };
+  const with0 = M.value(pf, quotes, 20, "2026-12-23"), v = M.value(pf, quotes, 20, "2026-12-23", [], cuts), r = v.rows[0];
+  assert.deepEqual([v.total, v.d, r.d], [with0.total, with0.d, with0.rows[0].d]); // owed money is not in the total until it is paid
+  assert.deepEqual([r.div.mxn.toFixed(2), r.div.pct.toFixed(4), v.div.toFixed(2), v.rows[1].div], ["84.10", ((16.35 + 0.4205) / 16.58 - 1).toFixed(4), "84.10", null]);
+  const bought = M.value(pf, quotes, 20, "2026-12-23", [{ k: "VALE", n: "Vale", tipo: "compra", q: 10, mxn: 3300, f: "2026-12-23" }], cuts);
+  assert.equal(bought.rows[0].div, null); // bought on the ex-date: the dividend is of whoever sold
+  const big = { VALE: { ...cuts.VALE, usd: 1.2 } }, now = Date.parse("2026-12-23T18:00:00Z"), mk = M.market(now), fall = { ...quotes, VALE: { ...quotes.VALE, p: 15.4 } };
+  const warn = (c) => M.attention({ val: M.value(pf, fall, 20, "2026-12-23", [], c), quotes: fall, limits: {}, agenda: null, now, mk, check: {}, live: true, saved: fall }).filter((a) => a.k === "VALE").length;
+  assert.deepEqual([warn({}), warn(big)], [1, 0]); // -7.1% in price, +0.1% with the dividend: only the first is an alarm
+
+  // PEP was bought on 14 Dec: its dividend of the 11th is not theirs; VALE doubled on 15 Dec: the one of the 9th is for five shares
+  const ops = [{ t: "2026-12-15T18:00:00Z", op: { k: "VALE", f: "2026-12-15" }, antes: { ...pf, posiciones: [{ k: "VALE", n: "Vale", q: 5, c: 1500 }, pf.posiciones[1]] } }, { t: "2026-12-14T18:00:00Z", op: { k: "PEP", f: "2026-12-14" }, antes: { ...pf, posiciones: [{ k: "VALE", n: "Vale", q: 5, c: 1500 }] } }];
+  assert.deepEqual([M.heldOn(pf, ops, "2026-12-08").posiciones.length, M.heldOn(pf, ops, "2026-12-14").posiciones[0].q, M.heldOn(pf, ops, "2026-12-22")], [1, 5, pf]);
+  const list = M.dividends(doc, pf, ops, now, 20), brief = list.map((x) => [x.k, x.ex, x.q, x.state, x.mxn === null ? null : Math.round(x.mxn)]);
+  assert.deepEqual(brief, [["VALE", "2027-04-23", 10, "estimado", null], ["PEP", "2027-03-12", 2, "estimado", 21], ["PEP", "2027-01-05", 2, "anunciado", 21], ["VALE", "2026-12-23", 10, "pendiente", 84], ["VALE", "2026-12-09", 5, "pendiente", 42]]);
+  assert.equal(M.dividends(doc, pf, ops, Date.parse("2026-12-31T18:00:00Z"), 20).find((x) => x.ex === "2026-12-09").state, "pagado");
+  const dates = M.dividendDates(list, now);
+  assert.deepEqual(dates.map((e) => [e.f, e.k]), [["2027-01-05", "PEP"], ["2027-01-20", "PEP"], ["2026-12-31", "VALE"]]); // sixty days ahead
+  assert.match(dates[0].n, /^Pepsi reparte dividendo: 0.53 dólares por título$/);
+  assert.deepEqual(M.dividends(null, pf, [], now, 20), []);
+});
+
+test("sync.py: what was saved of a dividend is kept and what is read now wins", () => {
+  const code = `
+import json, os, sys, tempfile, types
+sys.path.insert(0, "apps/mesa")
+import sync
+def run(args, **k):
+    assert "EWW:etf" in args and "^NDX" not in args and "ALPEKA.MX" not in args, args
+    json.dump({"d": {"VALE": [["2026-12-23", {"yahoo": 0.41}, None]], "FUERA": [["2026-12-23", {"yahoo": 1}, None]]}, "sig": {"PEP": ["2027-03-12", 0.53]}, "fallas": {}}, open(args[args.index("--json") + 1], "w"))
+    return types.SimpleNamespace(stderr="")
+sync.subprocess.run = run
+uni = {"VALE": {}, "EWW": {"etf": 1}, "PEP": {}, "^NDX": {}, "ALPEKA.MX": {}}
+saved = {"d": {"VALE": [["2026-12-23", {"yahoo": 0.4205, "nasdaq": 0.4205}, "2027-03-01", "nota"], ["2020-01-01", {"yahoo": 9}, None]]}}
+with tempfile.TemporaryDirectory() as out:
+    doc, bad = sync.dividends(out, uni, saved)
+    assert doc == {"d": {"VALE": [["2026-12-23", {"yahoo": 0.41, "nasdaq": 0.4205}, "2027-03-01", "nota"]]}, "sig": {"PEP": ["2027-03-12", 0.53]}} and not bad, doc
+    def broken(*a, **k): raise OSError("sin red")
+    sync.subprocess.run = broken
+    doc, bad = sync.dividends(out, uni, saved)
+    assert doc["d"]["VALE"][0][1] == {"yahoo": 0.4205, "nasdaq": 0.4205} and bad, (doc, bad)  # without network, what was saved stays
+print("ok")
+`;
+  assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim(), "ok");
 });

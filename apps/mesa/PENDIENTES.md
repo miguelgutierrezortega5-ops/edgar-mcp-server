@@ -12,7 +12,7 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 3. **Cierre fiscal.** Ganancias y pérdidas realizadas del año, y el impuesto estimado, a partir de las operaciones registradas.
 4. **Reportes con dos consensos.** En la ficha de cada emisora: fecha, utilidad esperada según dos fuentes, y movimiento que pagan las
    opciones contra el promedio de sus reportes.
-5. **Dividendos.** Próxima fecha y monto estimado en pesos, con dos fuentes.
+5. **Impuesto de los dividendos.** Retención de cada país y lo que queda neto en pesos, con la regla del SAT y la de cada país.
 6. **Volatilidad de opciones con dos fuentes.** Hoy sale solo de Nasdaq.
 7. **Simulador con 2000–2002.** Hoy empieza en 2008; agregar esa caída para las claves que tienen historia.
 8. **Calibración.** Al calificar los pronósticos del 31 de diciembre y del 7 de enero, revisar si el tramo de 40–60% sigue saliendo más
@@ -22,5 +22,7 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Hecho
 
+- 2026-12-23: **dividendos** con dos fuentes: lo que está por cobrar y lo pagado, fechas en la agenda, y el día del corte ya no parece
+  una pérdida. Los cierres que Yahoo pierde se recuerdan. Precios en vivo de la sesión con Nasdaq al lado.
 - 2026-12-22: cada precio comparado entre fuentes independientes, historia de 10 años revisada, dólar y volatilidad de series
   oficiales, pronósticos calificados con dos fuentes, termómetro del mercado, noticias con dos o más medios y reportes a la SEC.

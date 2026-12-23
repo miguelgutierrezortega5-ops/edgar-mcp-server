@@ -3,9 +3,10 @@
 
 Usage (from the repo, after npm run build):
   python3 apps/mesa/sync.py --salida DIR [--cartera cartera.json [--operaciones ops.json] [--cierres cierres.json]]
-                            [--z] [--sin-opciones | --iv opciones.json] [--cetes 6.35] [--prima 4.5] [--extra otras.json]
+                            [--fuentes fuentes.json] [--dividendos dividendos.json] [--extra otras.json]
+                            [--z] [--sin-opciones | --iv opciones.json] [--cetes 6.35] [--prima 4.5]
 
-Writes JSON documents into DIR (never into the repo): riesgo, pronosticos, historial, series, cotiz, fuentes, and cierres
+Writes JSON documents into DIR (never into the repo): riesgo, pronosticos, historial, series, cotiz, fuentes, dividendos, and cierres
 when --cartera is given; --z also writes z20.json and z125.json, the joint history the simulator uses.
 The portfolio, its change log and the earlier closes are the app's own documents, e.g.
 {"posiciones": [{"k": "SPY", "q": 6, "c": 80000}], "efectivo": 1000, "desde": "2026-12-04"}.
@@ -20,7 +21,7 @@ closes are compared with Nasdaq, the Mexican exchange, the Treasury and the cent
 decides. --z also compares ten years of history. `NO COINCIDEN` lines need a third source: look it up in a connector
 and pass it with --extra, e.g. {"eodhd": {"KO": {"2026-12-22": 93.28}}}.
 """
-import argparse, base64, bisect, json, math, os, random, struct, subprocess, sys, time, urllib.parse, urllib.request
+import argparse, base64, bisect, json, math, os, random, re, struct, subprocess, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from statistics import mean
@@ -243,6 +244,33 @@ class Sources:
             r7 = lambda o: {s: float(f"{p:.7g}") for s, p in o.items()}
             q[k] = [[d, float(f"{days[d]['c']:.7g}"), r7(days[d]["s"]), *([r7(days[d]["h"])] if "h" in days[d] else [])] for d in sorted(days)[-2:][::-1]]
         return dict(t=now, q=q, fallas=self.fallas, **({"historia": past} if past else {}))
+
+
+def dividends(out, uni, saved=None):
+    """Dividends of every US symbol from Yahoo and Nasdaq, for the app. What was saved before is kept: on the ex-date the cut of the
+    previous close is the only source for New York's shares, and payment dates of foreign companies come from their own notices."""
+    fn, near = os.path.join(out, "dividendos_crudos.json"), os.path.join(out, "recientes.json")
+    args = ["node", CLOSES.replace("closes.mjs", "dividends.mjs"), *(s + (":etf" if u.get("etf") else "") for s, u in uni.items() if re.fullmatch(r"[A-Z][A-Z-]*", s)), "--json", fn]
+    try:
+        if os.path.exists(fn):
+            os.remove(fn)
+        done = subprocess.run(args + (["--closes", near] if os.path.exists(near) else []), cwd=REPO, capture_output=True, text=True, timeout=120)
+        if not os.path.exists(fn):
+            raise OSError(done.stderr.strip()[-160:] or "sin respuesta")
+        new = json.load(open(fn))
+    except (OSError, subprocess.SubprocessError, ValueError) as e:
+        print("no se pudo consultar los dividendos:", str(e)[:160], file=sys.stderr)
+        new = dict(d={}, sig={}, fallas={"todas": str(e)[:120]})
+    limit, rows = (date.today() - timedelta(days=430)).isoformat(), {}
+    for doc in (saved or {}, new):  # the second one wins
+        for k, days in doc.get("d", {}).items():
+            for ex, s, *more in days:
+                if k in uni and ex >= limit:
+                    r = rows.setdefault(k, {}).setdefault(ex, [ex, {}, None, None])
+                    r[1].update({n: float(f"{x:.6g}") for n, x in s.items()})
+                    r[2], r[3] = (more[0] if more else None) or r[2], (more[1] if len(more) > 1 else None) or r[3]
+    d = {k: [r if r[3] else r[:3] for _, r in sorted(days.items(), reverse=True)] for k, days in sorted(rows.items())}
+    return dict(d=d, sig=new["sig"] or (saved or {}).get("sig", {})), new["fallas"]
 
 
 def history_check(sources, raw, uni):
@@ -573,6 +601,7 @@ def main():
     ap.add_argument("--cetes", type=float, default=6.35, help="28-day Cetes, last auction (Tuesdays); 6.35 is that of 2026-12-22")
     ap.add_argument("--prima", type=float, default=4.5)
     ap.add_argument("--extra", help="closes from a connector, to settle a NO COINCIDEN")
+    ap.add_argument("--dividendos", help="the dividendos document already saved: its sources and payment dates are kept")
     ap.add_argument("--fuentes", help="the fuentes document already saved: its ten-year check is kept, and its closes fill the days Yahoo has lost")
     a = ap.parse_args()
     out = a.salida
@@ -646,6 +675,9 @@ def main():
             q[s] = [round(close, 4), round(m.raw[s][max(before)][0], 4), seen]
     q["MXN=X"][0] = round(fxnow, 4)
     save("cotiz", dict(t=now, q=q, fx=round(fxnow, 4)))
+    paid, unread = dividends(out, uni, json.load(open(a.dividendos)) if a.dividendos else None)
+    save("dividendos", dict(t=now, **paid))
+    cut = [f"{k} {r[1]}" for k, days in paid["d"].items() for r in days if r[0] == today.isoformat()]
     if a.cartera:
         pf = json.load(open(a.cartera))
         ops = json.load(open(a.operaciones)).get("items", []) if a.operaciones else []
@@ -675,6 +707,8 @@ def main():
         for p in pf["posiciones"]:  # prices are already adjusted for splits, the units typed by the person are not
             for x in m.splits(p["k"], today - timedelta(days=30)):
                 print(f"SPLIT de {p['k']}: {x[1]:g} por {x[2]:g} el {x[0]}. Confirma que los títulos de la cartera ya estén ajustados.")
+    if cut or unread:
+        print("dividendos que dejan el precio hoy:", "; ".join(cut) or "ninguno", f"| no respondieron {unread}" if unread else "")
     miss = [s for s in m.syms if s not in m.usd]
     last = max((max(x) for x in src.q.values() if x), default="ninguno")
     two = sum(len(x[max(x)]["ok"]) > 1 for x in src.q.values() if x)
