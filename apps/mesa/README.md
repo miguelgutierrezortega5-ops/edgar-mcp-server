@@ -88,6 +88,10 @@ web search, page reading and the `Artifact` tools. A data connector (EODHD, FMP,
 that manages scheduled tasks may ask for approval, and that stops the run: they go last. If the session restarts halfway, go on from the
 last finished step; never end the turn with the work half done.
 
+Even writing to the database can wait for an approval: on the night of 23 December it held the alert for an hour. So the order is: the
+notification to the phone, the alert written in the chat, the `ArtifactData` batch, and then whatever else. When a write comes back as
+not approved after a restart, nothing was saved: send the same batch again.
+
 **EODHD** (allowed since 23 December 2026, as long as it answers) confirms the same afternoon what the Fed publishes a day later, and
 Korea, which has nobody else. One call per symbol to `get_historical_stock_prices` with `start_date` three days ago: `^GSPC` is
 GSPC.INDX, `^VIX` VIX.INDX, `^VIX3M` VIX3M.INDX, `^VXN` VXN.INDX (a day late), `^KS11` KS11.INDX, `000660.KS` 000660.KO, `005930.KS`
