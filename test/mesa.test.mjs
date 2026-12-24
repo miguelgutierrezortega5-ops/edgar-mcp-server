@@ -203,6 +203,7 @@ test("several sources: the majority decides, the official series rules volatilit
   assert.deepEqual(settle("^VIX", { yahoo: 20.37, fed: 17.76 }), { c: 17.76, ok: ["fed"], no: ["yahoo"] });
   assert.deepEqual(settle("^VIX", { yahoo: 17.35 }), { c: 17.35, ok: ["yahoo"], no: [] });
   assert.deepEqual(settle("ALPEKA.MX", { yahoo: 14.29, bmv: 14.33 }), { c: 14.33, ok: ["yahoo", "bmv"], no: [] }); // the exchange's own closing price
+  assert.deepEqual(settle("ALPEKA.MX", { yahoo: 14.61, bmv: 14.66 }), { c: 14.66, ok: ["yahoo", "bmv"], no: [] }); // last trade against the average of the last minutes
   assert.deepEqual(settle("ALPEKA.MX", { yahoo: 15, bmv: 14.33 }), { c: 14.33, ok: ["bmv"], no: ["yahoo"] });
   // Frankfurt fixed 20.03 when the market was at 20.02 and it closed at 19.95: they agree; at 19.80 they would not
   const s = { yahoo: 19.9534, banxico: 19.964, bce: 20.0315 };

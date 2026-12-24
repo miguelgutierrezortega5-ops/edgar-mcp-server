@@ -45,6 +45,7 @@ const iso = (t) => new Date(t).toISOString().slice(0, 10);
 export function tolerance(k) {
   if (k === "MXN=X") return 0.004;
   if (k === "^TNX" || OFFICIAL[k]) return 0.012; // two measures of the 10-year yield; settlement minutes of volatility
+  if (k.endsWith(".MX")) return 0.01; // the Mexican exchange averages the last ten minutes; the others keep the last trade
   return k.startsWith("^") ? 0.002 : 0.003;
 }
 

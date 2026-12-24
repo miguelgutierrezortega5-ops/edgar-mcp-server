@@ -133,7 +133,7 @@ globalThis.Mesa = (() => {
   // ---------- How many sources say the same ----------
   const SOURCES = { google: "Google Finance", yahoo: "Yahoo", nasdaq: "Nasdaq", bmv: "Bolsa Mexicana (BMV)", fed: "Reserva Federal", tesoro: "Tesoro de EE. UU.", banxico: "Banxico", bce: "Banco Central Europeo", fmp: "FMP", sic: "Precio en México (SIC)", sec: "Reporte a la SEC", eodhd: "EODHD", fiscal: "Fiscal.ai" };
   /** Largest gap between two closes that count as the same; closes.mjs uses these figures too. */
-  const near = (k) => (k === FX ? 0.004 : k === "^TNX" || /^\^(VIX|VXN)/.test(k) ? 0.012 : k.startsWith("^") ? 0.002 : 0.003);
+  const near = (k) => (k === FX ? 0.004 : k === "^TNX" || /^\^(VIX|VXN)/.test(k) ? 0.012 : k.startsWith("^") ? 0.002 : k.endsWith(".MX") ? 0.01 : 0.003);
   const bell = (d) => instant(d, EARLY.has(d) ? "13:00:00" : "16:00:00", NY);
 
   /** Who confirms the last close that a session checked (`doc` = mercado/fuentes): its sources, plus Google when its price, or
