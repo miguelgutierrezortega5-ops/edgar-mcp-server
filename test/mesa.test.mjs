@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { test } from "node:test";
 
-import { closeDate, instant, join, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
+import { closeDate, closingHour, instant, join, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
 import { cut, expected, quoted } from "../skills/objective-market-analysis/scripts/dividends.mjs";
 
 await import("../apps/mesa/engine.js");
@@ -218,8 +218,13 @@ test("several sources: dates, repeated closes and gaps", () => {
   assert.equal(closeDate("Dec 22, 2026"), null); // an index: it can be a price of mid-session
   assert.equal(closeDate("Dec 22, 2026 6:29 PM ET"), null); // after hours
   assert.equal(new Date(instant("2026-12-22", 16, "America/New_York")).toISOString(), "2026-12-22T21:00:00.000Z");
+  const early = ["2024-07-03", "2024-11-29", "2024-12-24", "2025-07-03", "2025-11-28", "2025-12-24", "2026-11-27", "2026-12-24", "2027-11-26", "2028-07-03", "2028-11-24"]; // the calendar of the New York exchange
+  const all = Array.from({ length: 5 * 366 }, (_, i) => new Date(Date.UTC(2024, 0, 1 + i)).toISOString().slice(0, 10)).filter((d) => d < "2029" && ![0, 6].includes(new Date(d).getUTCDay()));
+  assert.deepEqual(all.filter((d) => closingHour(d) === 13), early);
   assert.equal(new Date(instant("2026-07-14", 16, "America/New_York")).toISOString(), "2026-07-14T20:00:00.000Z");
   assert.equal(new Date(instant("2026-07-14", 14, "Europe/Berlin")).toISOString(), "2026-07-14T12:00:00.000Z");
+  const px = { yahoo: { "^NDX": { "2026-12-24": 28003.509765625 }, "^SOX": { "2026-12-24": 9743.25 } }, nasdaq: { "^IXIC": { "2026-12-24": 25187.15 } } };
+  assert.deepEqual(sameClose(px, { "^NDX": ["2026-12-24", 28003.51], "^SOX": ["2026-12-24", 9770.1], "^IXIC": ["2026-12-24", 25187.15], "^DJI": ["2026-12-24", 1] }), { "^NDX": { "2026-12-24": 28003.51 } }); // a price of mid-session proves nothing
   const { q, repeated } = join({ yahoo: { GLD: { "2026-04-17": 445.93, "2026-04-20": 442.09, "2026-04-21": 429.57 } }, nasdaq: { GLD: { "2026-04-17": 445.93, "2026-04-20": 445.93, "2026-04-21": 429.57 } } });
   assert.deepEqual(q.GLD["2026-04-20"], { c: 442.09, ok: ["yahoo"], no: [], s: { yahoo: 442.09 } }); // Nasdaq repeated the day before
   assert.deepEqual([repeated, q.GLD["2026-04-21"].ok.length], [["GLD 2026-04-20 nasdaq"], 2]);

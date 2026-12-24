@@ -7,10 +7,11 @@
  *   node scripts/closes.mjs NVDA KO --since 2026-12-01 --json out.json [--extra other.json] [--no-yahoo]
  *
  * Sources:
- *   yahoo    every symbol. For MXN=X, the hourly price at 16:00 in New York (two years and a half): its daily "close" is that of
+ *   yahoo    every symbol. For MXN=X, the hourly price when New York closes, 16:00 or 13:00 (two years and a half): its daily "close" is that of
  *            the day before since 2018, and its dates are a day off in summer. Do not use it.
- *   nasdaq   US shares and funds (":etf" after the symbol saves a request); ^NDX, ^SOX and ^IXIC from the next day on, because its
- *            quote page for an index can serve a price of mid-session under the day's date.
+ *   nasdaq   US shares and funds (":etf" after the symbol saves a request); ^NDX, ^SOX and ^IXIC. Its history has the day some hours
+ *            later, and its page of an index can show a price of mid-session under the day's date: until then it counts only when it
+ *            is the very same close that another source gives (sameClose).
  *   fed      FRED's copies of the official series: ^GSPC, ^NDX, ^IXIC, ^DJI, ^N225, Cboe's ^VIX, ^VXN and ^VIX3M, ^TNX and the
  *            dollar at noon. A day late; the dollar, once a week.
  *   tesoro   ^TNX (US Treasury).   banxico, bce   MXN=X, fixed at noon in Mexico and early in the afternoon in Frankfurt.
@@ -71,6 +72,23 @@ export function closeDate(stamp) {
   return m ? `${m[3]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, "0")}-${m[2].padStart(2, "0")}` : null;
 }
 
+/** Hour of New York at which a session ends: 13 on the day after Thanksgiving and on the eves of Independence Day and Christmas that
+ * fall from Monday to Thursday (on a Friday, that eve is the holiday itself). */
+export function closingHour(d) {
+  const [, m, day] = d.split("-").map(Number), week = new Date(`${d}T12:00:00Z`).getUTCDay();
+  return (((m === 7 && day === 3) || (m === 12 && day === 24)) && week > 0 && week < 5) || (m === 11 && week === 5 && day >= 23 && day <= 29) ? 13 : 16;
+}
+
+/** The date with which such a label begins, "Dec 24, 2026". */
+const dayOf = (stamp) => { const m = /^([A-Z][a-z]{2}) (\d{1,2}), (\d{4})/.exec(stamp ?? ""); return m ? `${m[3]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, "0")}-${m[2].padStart(2, "0")}` : null; };
+
+/** Index pages {SYMBOL: [date, price]} that repeat a close another source already gives: {SYMBOL: {date: price}}. Any other price may be
+ * one of mid-session, so it neither confirms nor contradicts. */
+export function sameClose(px, pages) {
+  const others = Object.entries(px).filter(([src]) => src !== "nasdaq").map(([, all]) => all);
+  return Object.fromEntries(Object.entries(pages).filter(([k, [d, p]]) => !px.nasdaq?.[k]?.[d] && others.some((all) => Math.abs(p / all[k]?.[d] - 1) <= 5e-5)).map(([k, [d, p]]) => [k, { [d]: p }]));
+}
+
 const clocks = {};
 /** Instant of an hour of the day in a time zone. */
 export function instant(d, hour, zone) {
@@ -98,7 +116,7 @@ const SOURCES = {
           return t <= now && lo > 0 && t - at[lo - 1] < 3 * 36e5 ? px[lo - 1] : null;
         };
         for (let t = Math.max(Date.parse(from), at[0] + DAY); t <= now; t += DAY) {
-          const d = iso(t), p = [0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay()) ? null : price(instant(d, 16, "America/New_York"));
+          const d = iso(t), p = [0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay()) ? null : price(instant(d, closingHour(d), "America/New_York"));
           if (!p) continue;
           (out[k] ??= {})[d] = p;
           hours[d] = Object.fromEntries(Object.entries(FIXING).map(([src, [h, zone]]) => [src, price(instant(d, h, zone))]).filter((x) => x[1]));
@@ -117,7 +135,7 @@ const SOURCES = {
     });
     return out;
   },
-  async nasdaq(list, from, get) {
+  async nasdaq(list, from, get, hours, pages) {
     const out = {}, today = iso(Date.now() + DAY);
     await each(list.filter(([k]) => isUs(k) || NASDAQ_INDEX[k]), 6, async ([k, kind]) => {
       const s = NASDAQ_INDEX[k] ?? k.replace("-", "."), px = {};
@@ -126,7 +144,8 @@ const SOURCES = {
         for (const r of h.data?.tradesTable?.rows ?? []) if (num(r.close)) px[`${r.date.slice(6)}-${r.date.slice(0, 2)}-${r.date.slice(3, 5)}`] = num(r.close);
         if (!Object.keys(px).length) continue;
         // The history takes some hours to include the day; the quote page shows its close since the bell.
-        const q = cls === "index" ? null : (await get("nasdaq", `/api/quote/${s}/info?assetclass=${cls}`)).data;
+        const q = (await get("nasdaq", `/api/quote/${s}/info?assetclass=${cls}`)).data;
+        if (cls === "index") { const d = dayOf(q?.primaryData?.lastTradeTimestamp), p = num(q?.primaryData?.lastSalePrice); if (d && p) pages[k] = [d, p]; break; }
         for (const x of [q?.primaryData, q?.secondaryData]) { const d = closeDate(x?.lastTradeTimestamp); if (d && num(x.lastSalePrice)) px[d] ??= num(x.lastSalePrice); }
         break;
       }
@@ -209,17 +228,18 @@ export async function closes(list, { since, extra = {}, yahoo = true } = {}) {
   let httpGet;
   for (const up of ["../../../dist", "../../../../dist"]) { try { ({ httpGet } = await import(pathToFileURL(path.resolve(here, up, "services/http.js")).href)); break; } catch { /* try the next location */ } }
   if (!httpGet) throw new Error("dist/ not found: run npm run build in the repo first.");
-  const from = since ?? iso(Date.now() - 14 * DAY), get = (host, p, as = "json") => httpGet(host, p, { as }), px = { ...extra }, fallas = {}, hours = {};
+  const from = since ?? iso(Date.now() - 14 * DAY), get = (host, p, as = "json") => httpGet(host, p, { as }), px = { ...extra }, fallas = {}, hours = {}, pages = {};
   const add = (name, got) => { px[name] = { ...px[name] }; for (const [k, days] of Object.entries(got)) px[name][k] = { ...px[name][k], ...days }; }; // over what --extra brought
   await Promise.all(Object.entries(SOURCES).filter(([n]) => yahoo || n !== "yahoo").map(async ([name, read]) => {
-    try { add(name, await read(list, from, get, hours)); } catch (e) { fallas[name] = String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 140); }
+    try { add(name, await read(list, from, get, hours, pages)); } catch (e) { fallas[name] = String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 140); }
   }));
+  add("nasdaq", sameClose(px, pages));
   let r = join(structuredClone(px), hours);
   const newest = Object.values(px.nasdaq ?? {}).flatMap(Object.keys).sort().at(-1), lacks = ([k]) => isUs(k) && !px.nasdaq?.[k]?.[newest];
   const doubt = list.filter((x) => (isUs(x[0]) || NASDAQ_INDEX[x[0]]) && (lacks(x) || Object.values(r.q[x[0]] ?? {}).some((y) => y.no.includes("nasdaq") || (y.no.length && y.ok[0] === "nasdaq"))));
   if (newest && doubt.length) { // some of its servers answer with a price from earlier in the day, or with nothing: ask again before raising an alarm
     await new Promise((ok) => setTimeout(ok, 1500));
-    try { add("nasdaq", await SOURCES.nasdaq(doubt, from, get, hours)); r = join(px, hours); } catch { /* the first answer stands */ }
+    try { add("nasdaq", await SOURCES.nasdaq(doubt, from, get, hours, pages)); r = join(px, hours); } catch { /* the first answer stands */ }
   }
   return { t: new Date().toISOString(), q: r.q, fallas, repetidos: r.repeated };
 }
