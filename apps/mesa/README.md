@@ -32,7 +32,9 @@ task ids live in the app's own database. To find the app from any session, list 
   closes already saved in `mercado/fuentes` (`--fuentes`) fill those gaps, so always pass that document.
 - **Fallback:** the prices saved by the last session (`cotiz`). Every screen says which one it is using and its hour.
 - **Day's change:** units held since the previous close × (price × dollar now − previous close × dollar at that close),
-  plus what was bought or sold today at the price paid. The dollar at the close comes from `cierres`.
+  plus what was bought or sold today at the price paid. The dollar at the close comes from `cierres`. Once a session has saved a
+  close, that day is told with the dollar of the close (`atClose`), as in the written alerts, and what the dollar does later goes
+  on its own line until the next session opens.
 - **Dividends:** from Yahoo and Nasdaq (the skill's `dividends.mjs`). On the ex-date a share trades without its dividend, and some
   sources lower the previous close by that amount while others do not: `asTraded` puts back the price it did close at, so the change
   in pesos is what the account lost, and the dividend is shown apart as money owed. A limit counts the change with the dividend. Each

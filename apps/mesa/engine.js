@@ -298,6 +298,13 @@ globalThis.Mesa = (() => {
     return t;
   }
 
+  /** The result of the session itself. The dollar keeps trading after the close, so once a session has saved that close the day is
+   * told with the dollar of the close, and what the dollar does later is told apart. null while the close is not saved. */
+  function atClose(cartera, quotes, fxPrev, mk, trades, cuts, dias) {
+    const fx = mk.open ? null : (dias ?? []).find((d) => d.d === mk.day)?.fx;
+    return fx > 0 && quotes[FX]?.p > 0 ? value(cartera, { ...quotes, [FX]: { ...quotes[FX], p: fx } }, fxPrev, mk.day, trades, cuts) : null;
+  }
+
   /** Gap between the previous close saved by the last session and the same moment rebuilt from today's prices. A large one
    * means a split, a trade that was not registered or a wrong price. null when it cannot be told: since that close there
    * was a deposit, a correction or a trade of an earlier day. */
@@ -473,7 +480,8 @@ globalThis.Mesa = (() => {
   // ---------- What deserves attention ----------
   const LIMITS = { cuenta: 2, posicion: 5, sox: 4, usd: 1.5, vix: 25, niveles: [] };
 
-  function attention({ val, quotes, limits, agenda, now, mk, check, live, saved, gap, proof }) {
+  /** val: the session's result (atClose, or value while the close is not saved). late: the account now, when it is not the same. */
+  function attention({ val, late, quotes, limits, agenda, now, mk, check, live, saved, gap, proof }) {
     const u = { ...LIMITS, ...(limits ?? {}) }, out = [], day = mk.isToday ? "hoy" : `el ${weekday(mk.day)}`;
     const move = (k) => { const q = quotes[k]; return q?.p > 0 && q.prev > 0 && (!q.t || dateIn(q.t, q.zone ?? NY) >= mk.day) ? q.p / q.prev - 1 : null; };
     const add = (lvl, txt, k) => out.push({ lvl, txt, k });
@@ -484,7 +492,9 @@ globalThis.Mesa = (() => {
     }
     const sox = move("^SOX");
     if (sox !== null && Math.abs(sox) * 100 >= u.sox) add("urgente", `El índice de chips se movió ${pct(sox)} ${day}.`, "^SOX");
-    if (val?.fx && val.fxPrev && Math.abs(val.fx / val.fxPrev - 1) * 100 >= u.usd) add("urgente", `El dólar se movió ${pct(val.fx / val.fxPrev - 1)} ${day}, a ${num(val.fx, 2)}.`, FX);
+    for (const [fx, from, when] of [[val?.fx, val?.fxPrev, day], [late?.fx, val?.fx, "después del cierre"]]) {
+      if (fx && from && Math.abs(fx / from - 1) * 100 >= u.usd) add("urgente", `El dólar se movió ${pct(fx / from - 1)} ${when}, a ${num(fx, 2)}.`, FX);
+    }
     const vix = quotes["^VIX"]?.p, vix3 = quotes["^VIX3M"]?.p;
     if (vix >= u.vix) add("urgente", `El VIX, que mide el miedo, está en ${num(vix, 1)}; tu límite es ${u.vix}.`, "^VIX");
     if (vix > 0 && vix3 > 0 && vix / vix3 >= 1) add("urgente", `El VIX de hoy supera al de 3 meses (${num(vix / vix3, 2)}): el mercado paga más por protegerse ya.`, "^VIX");
@@ -562,6 +572,6 @@ globalThis.Mesa = (() => {
     return h < 36 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
   }
 
-  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, payout, cutsOn, asTraded, heldOn, cashDay, dividends, dividendDates, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
+  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, payout, cutsOn, asTraded, heldOn, cashDay, dividends, dividendDates, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, atClose, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
     standing, share, bands, attention, upcoming, stop, num, money, pct, prob, outOf, weekday, shortDate, clock, when, cap, ago, get zone() { return zone; }, set zone(z) { zone = z; } };
 })();

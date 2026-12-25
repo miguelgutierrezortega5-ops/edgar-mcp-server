@@ -200,6 +200,7 @@ function compute() {
   S.fxPrev = prior && M.sessionsBetween(prior.d, mk.day) <= 1 ? prior.fx : S.quotes[M.FX]?.prev ?? null;
   const trades = (S.docs.operaciones?.items ?? []).map((o) => o.op).filter((o) => o?.f === mk.day);
   S.val = S.docs.cartera ? M.value(S.docs.cartera, S.quotes, S.fxPrev, mk.day, trades, cuts) : null;
+  S.day = (S.val && M.atClose(S.docs.cartera, S.quotes, S.fxPrev, mk, trades, cuts, S.docs.cierres?.dias)) ?? S.val; // the session's result; S.val is the account now
   S.divs = S.val ? M.dividends(S.docs.dividendos, S.docs.cartera, S.docs.operaciones?.items, now, S.val.fx) : [];
   S.agenda = { items: [...(S.docs.agenda?.items ?? []), ...M.dividendDates(S.divs, now)] };
   S.gap = prior && M.sessionsBetween(prior.d, mk.day) === 1 ? M.mismatch(S.val, prior, S.docs.operaciones?.items) : null;
@@ -272,19 +273,20 @@ function header() {
 
 // ---------- Hoy ----------
 function hero() {
-  const v = S.val, el = $("hero");
+  const v = S.val, t = S.day, el = $("hero");
   if (!v || (!v.rows.length && !v.cash)) {
     el.dataset.d = "none";
     say("cambio", S.err.db ? "No puedo leer tus datos guardados" : S.sure.cartera || v ? "Agrega tus posiciones en Cartera" : S.slow ? "Tus datos tardan en llegar; sigo intentando" : "Buscando tus datos guardados");
     return;
   }
   const waiting = v.rows.length > 0 && !v.rows.some((r) => r.traded); // no price of that session yet: a change would only be the dollar's
-  el.dataset.d = waiting || Math.abs(v.d) < 0.5 ? "none" : v.d > 0 ? "up" : "down";
+  const late = v.total - t.total;
+  el.dataset.d = waiting || Math.abs(t.d) < 0.5 ? "none" : t.d > 0 ? "up" : "down";
   say("total", cash$(v.total));
-  draw("cambio", h`${waiting ? (S.mk.isToday ? "Esperando los primeros precios de hoy" : `Sin precios ${dayWord().replace(/^el /, "del ")}`) : h`${cash$(v.d, true)} <span>(${M.pct(v.dPct, 2)}) ${dayWord()}</span>`}${v.missing.length ? h`<br><span class="small">${v.missing.length} sin precio: uso tu costo</span>` : ""}`);
+  draw("cambio", h`${waiting ? (S.mk.isToday ? "Esperando los primeros precios de hoy" : `Sin precios ${dayWord().replace(/^el /, "del ")}`) : h`${cash$(t.d, true)} <span>(${M.pct(t.dPct, 2)}) ${dayWord()}</span>`}${Math.abs(late) >= 0.5 ? h`<br><span class="small">Después del cierre: ${cash$(late, true)} por el dólar</span>` : ""}${v.missing.length ? h`<br><span class="small">${v.missing.length} sin precio: uso tu costo</span>` : ""}`);
   say("inv", cash$(v.inv)); say("efe", cash$(v.cash)); say("usd", M.num(v.fx, 2));
-  const days = (S.docs.cierres?.dias ?? []).filter((d) => d.d < S.mk.day).slice(-60).map((d) => ({ y: d.total, l: M.shortDate(d.d) }));
-  const pts = [...days, { y: v.total, l: S.mk.isToday ? "hoy" : M.shortDate(S.mk.day) }], a = pts[0], d = v.total - a.y;
+  const days = (S.docs.cierres?.dias ?? []).filter((d) => d.d < S.mk.day || (t !== v && d.d === S.mk.day)).slice(-60).map((d) => ({ y: d.total, l: M.shortDate(d.d) }));
+  const pts = [...days, { y: v.total, l: t !== v ? "ahora" : S.mk.isToday ? "hoy" : M.shortDate(S.mk.day) }], a = pts[0], d = v.total - a.y;
   line($("linea"), pts, $("lineaTxt"), pts.length > 1 ? `Desde el ${a.l}: ${cash$(d, true)} (${M.pct(d / a.y)})` : "", (p) => `${M.cap(p.l)}: ${cash$(p.y)}`);
 }
 
@@ -320,7 +322,7 @@ function connection() {
 
 function watch() {
   if (!S.val) return;
-  const list = M.attention({ val: S.val, quotes: S.quotes, limits: S.docs.config?.umbrales, agenda: S.agenda, now: S.now, mk: S.mk, check: S.check, live: Boolean(S.live && !S.err.hoja), saved: S.saved, gap: S.gap, proof: S.docs.fuentes });
+  const list = M.attention({ val: S.day, late: S.day === S.val ? null : S.val, quotes: S.quotes, limits: S.docs.config?.umbrales, agenda: S.agenda, now: S.now, mk: S.mk, check: S.check, live: Boolean(S.live && !S.err.hoja), saved: S.saved, gap: S.gap, proof: S.docs.fuentes });
   const label = { urgente: "Límite cruzado", dato: "Dato por confirmar", fecha: "En las próximas 48 horas" };
   const text = (t) => (S.hide ? t.replace(/[+−]?\u2060?\$[\d,]+/g, "$•••") : t);
   draw("atencion", list.length ? h`<ul class="list">${list.map((a) => h`<li class="att ${a.lvl}">${icon[a.lvl]}<div><b>${label[a.lvl]}</b><span>${text(a.txt)}</span></div></li>`)}</ul>`
@@ -341,7 +343,7 @@ function news() {
 }
 
 function movers() {
-  const v = S.val;
+  const v = S.day;
   if (!v?.rows.length) return;
   say("movioT", S.mk.isToday ? "Qué movió tu cuenta hoy" : `Qué la movió ${dayWord()}`);
   const rows = [...v.rows, ...v.closed].sort((a, b) => Math.abs(b.d) - Math.abs(a.d)), max = Math.max(1, ...rows.map((r) => Math.abs(r.d))), top = S.show.movio ? rows : rows.slice(0, 6);
@@ -747,7 +749,7 @@ $("hoja").addEventListener("close", () => { S.search?.abort(); S.detail = null; 
 
 async function detail(k) {
   const mine = (S.detail = {}); // another sheet may open while the history loads
-  const q = S.quotes[k], u = S.uni[k] ?? {}, r = S.val?.rows.find((x) => x.k === k), usd = M.isUsd(k) && !k.startsWith("^") && !k.endsWith(".KS") && k !== M.FX;
+  const q = S.quotes[k], u = S.uni[k] ?? {}, r = S.val?.rows.find((x) => x.k === k), day = S.day?.rows.find((x) => x.k === k), usd = M.isUsd(k) && !k.startsWith("^") && !k.endsWith(".KS") && k !== M.FX;
   const cur = k.startsWith("^") || k === M.FX ? "" : k.endsWith(".MX") ? " MXN" : k.endsWith(".KS") ? " wones" : " USD", dec = 2;
   const prev = k === M.FX ? S.fxPrev ?? q?.prev : q?.prev, ch = q?.p > 0 && prev > 0 ? q.p / prev - 1 : null, bad = M.doubt(k, q, S.check, S.saved, proof(k));
   const risk = (H) => { const x = outlook(k, H), b = x?.base ?? q?.p; return x && q?.p > 0 ? h`<tr><td>${H === "20" ? "En 1 mes" : "En 6 meses"} <small>al ${M.shortDate(x.vence)}</small></td><td>${M.prob(x.bajo)}</td><td>${M.num(b * (1 + x.p5), b >= 1000 ? 0 : 2)}<small>${M.pct(x.p5, 0)}</small></td><td>${M.num(b * (1 + x.p95), b >= 1000 ? 0 : 2)}<small>${M.pct(x.p95, 0)}</small></td></tr>` : ""; };
@@ -761,7 +763,7 @@ async function detail(k) {
     <div><div class="spark" id="serie"></div><p class="small soft" id="serieTxt">Cargando el último año…</p></div>
     ${r ? h`<div><h3>Tu posición</h3><table style="margin-top:8px"><tbody>
       <tr><td>${S.hide ? "•••" : M.num(r.q, Number.isInteger(r.q) ? 0 : 4)} ${r.q === 1 && !S.hide ? "título" : "títulos"}</td><td>${cash$(r.v)}<small>${M.pct(r.w, 1, false)} de tu cuenta</small></td></tr>
-      <tr><td>Efecto ${dayWord()}</td><td class="${tone(r.d)}">${cash$(r.d, true)}<small>precio ${cash$(r.dp, true)}, dólar ${cash$(r.df, true)}</small></td></tr>
+      <tr><td>Efecto ${dayWord()}</td><td class="${tone(day.d)}">${cash$(day.d, true)}<small>precio ${cash$(day.dp, true)}, dólar ${cash$(day.df, true)}</small></td></tr>
       ${r.div ? h`<tr><td>Dividendo por cobrar <small>${M.num(r.div.usd, 2)} dólares por título que el precio ya no incluye</small></td><td class="gain">${cash$(r.div.mxn, true)}<small>con él, ${M.pct(r.div.pct, 2)} ${dayWord()}</small></td></tr>` : ""}
       <tr><td>Costo promedio</td><td>${cash$(r.q ? r.c / r.q : 0, false, 2)}<small>por título, en pesos</small></td></tr>
       <tr><td>Ganancia <small>sin dividendos</small></td><td class="${tone(r.gain)}">${cash$(r.gain, true)}<small>${M.pct(r.gainPct)}</small></td></tr>
@@ -926,8 +928,8 @@ function context() {
   const v = S.val, r = (x) => Math.round(x), sim = simFor("20"), s = sim ? sim.stats(sim.run(S.amounts, v.cash)) : null;
   return JSON.stringify({
     ahora: `${M.dateIn(S.now, M.zone)} ${M.clock(S.now)}`, bolsa: S.mk.open ? (S.mk.mxOff ? "Nueva York abierta; la mexicana no opera hoy, así que no se puede operar en el SIC" : "abierta") : `cerrada; los cambios son de la sesión del ${S.mk.day}`, precios: S.live ? `en vivo, ${M.clock(v.newest)}` : "guardados por la última sesión",
-    cuenta: { total: r(v.total), invertido: r(v.inv), efectivo: r(v.cash), tasa_efectivo_anual_pct: rate(), cambio_sesion: r(v.d), cambio_sesion_pct: +(v.dPct * 100).toFixed(2), dolar: v.fx },
-    posiciones: v.rows.map((x) => ({ clave: x.k, nombre: x.n, sector: x.g, valor: r(x.v), peso_pct: +(x.w * 100).toFixed(1), cambio_pct: x.dPct === null ? null : +(x.dPct * 100).toFixed(1), efecto_mxn: r(x.d), ganancia_mxn: r(x.gain) })),
+    cuenta: { total: r(v.total), invertido: r(v.inv), efectivo: r(v.cash), tasa_efectivo_anual_pct: rate(), cambio_sesion: r(S.day.d), cambio_sesion_pct: +(S.day.dPct * 100).toFixed(2), despues_del_cierre_por_el_dolar: r(v.total - S.day.total), dolar: v.fx },
+    posiciones: v.rows.map((x, i) => ({ clave: x.k, nombre: x.n, sector: x.g, valor: r(x.v), peso_pct: +(x.w * 100).toFixed(1), cambio_pct: x.dPct === null ? null : +(x.dPct * 100).toFixed(1), efecto_mxn: r(S.day.rows[i].d), ganancia_mxn: r(x.gain) })),
     riesgo_un_mes: s ? { vence: sim.due, prob_perder: +s.loss.toFixed(2), en_medio: r(s.median), uno_de_20_peor: r(s.p5), uno_de_20_mejor: r(s.p95), promedio_5pct_peor: r(s.worst), promedio_5pct_mejor: r(s.best) } : null,
     aporte_al_5pct_peor_y_mejor: sim ? Object.fromEntries(Object.entries(sim.tails(S.amounts, v.cash)).map(([k, t]) => [k, [r(t.worst), r(t.best)]])) : null,
     indices: (S.docs.pronosticos?.indices ?? []).map((x) => ({ indice: x.n, vence: x.vence, base: x.base, prob_abajo: x.p["0"].p, prob_cae_5: x.p["-5"].p, prob_cae_10: x.p["-10"].p, prob_sube_5: x.p["5"].p, prob_sube_10: x.p["10"].p })),

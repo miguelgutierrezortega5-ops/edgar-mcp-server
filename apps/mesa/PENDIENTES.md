@@ -20,6 +20,8 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Hecho
 
+- 2026-12-25: con la bolsa cerrada, el resultado del día se cuenta con el dólar del cierre, igual que en los avisos, y lo que el dólar
+  hace después va aparte. Antes las dos cosas iban juntas y la pantalla no coincidía con el aviso de la noche.
 - 2026-12-24: en un día de cierre temprano, el dólar de la cuenta es el de la 1 PM de Nueva York y no el de las 4. Un cierre de México ya
   no da alarma cuando una fuente publica el promedio de los últimos minutos y otra la última operación. Nasdaq 100 y chips quedan
   confirmados la misma tarde.

@@ -36,14 +36,16 @@ function read(name, need = false) {
 
 const now = Date.now(), mk = M.market(now), cartera = read("cartera", true), quotes = M.readSaved(read("cotiz", true)), config = read("config");
 const prior = (read("cierres")?.dias ?? []).filter((d) => d.d < mk.day).at(-1), fxPrev = prior && M.sessionsBetween(prior.d, mk.day) <= 1 ? prior.fx : quotes[M.FX]?.prev;
-const trades = (read("operaciones")?.items ?? []).map((o) => o.op).filter((o) => o?.f === mk.day), val = M.value(cartera, quotes, fxPrev, mk.day, trades, M.cutsOn(read("dividendos"), mk.day));
+const trades = (read("operaciones")?.items ?? []).map((o) => o.op).filter((o) => o?.f === mk.day), cuts = M.cutsOn(read("dividendos"), mk.day);
+const val = M.value(cartera, quotes, fxPrev, mk.day, trades, cuts), ses = M.atClose(cartera, quotes, fxPrev, mk, trades, cuts, read("cierres")?.dias) ?? val; // ses: the session's result, with the dollar of the close
 const row = (...c) => print(`| ${c.join(" | ")} |`), day = mk.isToday ? "hoy" : `el ${M.weekday(mk.day)} ${M.shortDate(mk.day)}`;
 
 print(`Bolsa ${mk.open ? "abierta" : "cerrada"}. Precios: ${M.when({ t: new Date(val.newest ?? now).toISOString() }, now)}. Dólar ${M.num(val.fx, 3)}`);
-print(`Cuenta ${M.money(val.total)}: ${M.money(val.d, true)} (${M.pct(val.dPct, 2)}) ${day}; por precios ${M.money(val.dPrice, true)}, por el dólar ${M.money(val.dFx, true)}`);
-print(`Invertido ${M.money(val.inv)}, efectivo ${M.money(val.cash)}, ganancia ${M.money(val.gain, true)} (${M.pct(val.gain / val.cost)})${val.missing.length ? `; sin precio: ${val.missing.join(", ")}` : ""}\n`);
+print(`Cuenta ${M.money(ses.total)}${ses === val ? "" : ` al cierre, con el dólar en ${M.num(ses.fx, 3)}`}: ${M.money(ses.d, true)} (${M.pct(ses.dPct, 2)}) ${day}; por precios ${M.money(ses.dPrice, true)}, por el dólar ${M.money(ses.dFx, true)}`);
+if (ses !== val) print(`Ahora ${M.money(val.total)}: ${M.money(val.total - ses.total, true)} después del cierre, por el dólar`);
+print(`Invertido ${M.money(ses.inv)}, efectivo ${M.money(ses.cash)}, ganancia ${M.money(ses.gain, true)} (${M.pct(ses.gain / ses.cost)})${val.missing.length ? `; sin precio: ${val.missing.join(", ")}` : ""}\n`);
 row("Posición", "Valor", "Peso", "Cambio", "Efecto", "Ganancia"); row("---", "---", "---", "---", "---", "---");
-for (const r of [...val.rows, ...val.closed].sort((a, b) => a.d - b.d)) row(`${r.k} ${r.n}`, M.money(r.v), M.pct(r.w ?? 0, 1, false), M.pct(r.dPct), M.money(r.d, true), r.sold ? "vendida" : M.pct(r.gainPct));
+for (const r of [...ses.rows, ...ses.closed].sort((a, b) => a.d - b.d)) row(`${r.k} ${r.n}`, M.money(r.v), M.pct(r.w ?? 0, 1, false), M.pct(r.dPct), M.money(r.d, true), r.sold ? "vendida" : M.pct(r.gainPct));
 
 const divs = M.dividends(read("dividendos"), cartera, read("operaciones")?.items, now, val.fx), sum = (st) => M.money(divs.filter((x) => x.state === st).reduce((a, x) => a + (x.mxn ?? 0), 0));
 if (divs.some((x) => x.state === "pendiente" || x.state === "pagado")) print(`\nDividendos, antes de impuestos: ${sum("pendiente")} por cobrar y ${sum("pagado")} pagados después de anotar el efectivo el ${M.shortDate(M.cashDay(cartera))}; no están en la cuenta${divs.some((x) => x.guess) ? `. Suponen títulos anteriores al ${M.shortDate(cartera.desde)}: ${divs.filter((x) => x.guess).map((x) => x.n).join(", ")}` : ""}`);

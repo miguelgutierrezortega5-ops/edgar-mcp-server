@@ -84,6 +84,24 @@ test("account: price effect, dollar effect and trades made the same day", () => 
   assert.deepEqual([none.total, none.missing, none.rows[0].estimated], [12000, ["META"], true]);
 });
 
+test("account: the session is told with the dollar of its close, and what the dollar does later apart", () => {
+  const pf = { posiciones: [{ k: "MSFT", n: "Microsoft", q: 10, c: 19000, g: "Tecnología" }], efectivo: 1000 }, later = at("2026-12-22T22:00:00Z"), mk = M.market(later);
+  const dias = [{ d: "2026-12-21", fx: 19, total: 10 * 100 * 19 + 1000 }, { d: DAY, fx: 19.5, total: 10 * 102 * 19.5 + 1000 }];
+  const now = M.value(pf, QUOTES, 19, DAY), day = M.atClose(pf, QUOTES, 19, mk, [], {}, dias);
+  near(day.total, dias[1].total); near(day.d, dias[1].total - dias[0].total); near(now.total - day.total, 10 * 102 * (20 - 19.5));
+  near(day.rows[0].d, 10 * (102 * 19.5 - 100 * 19)); assert.equal(day.rows[0].dPct, now.rows[0].dPct);
+  // with the market open, or before a session saves the close, there is nothing to tell apart
+  assert.equal(M.atClose(pf, QUOTES, 19, M.market(T), [], {}, dias), null);
+  assert.equal(M.atClose(pf, QUOTES, 19, mk, [], {}, dias.slice(0, 1)), null);
+  assert.equal(M.atClose(pf, {}, 19, mk, [], {}, dias), null);
+  // the next morning, before the open, it is still that session
+  near(M.atClose(pf, QUOTES, 19, M.market(at("2026-12-23T13:00:00Z")), [], {}, dias).d, day.d);
+  // each stretch of the dollar is held against the limit on its own
+  const usd = (limit, late) => M.attention({ val: day, late, quotes: QUOTES, limits: { usd: limit, cuenta: 99 }, agenda: null, now: later, mk, check: {} }).filter((x) => x.k === M.FX).map((x) => x.txt.replace(/[\u2060\u00a0]/g, ""));
+  assert.deepEqual(usd(2, now), ["El dólar se movió +2.6% hoy, a 19.50.", "El dólar se movió +2.6% después del cierre, a 20.00."]);
+  assert.equal(usd(2, null).length, 1); assert.equal(usd(3, now).length, 0);
+});
+
 test("alarms: splits and an account that does not match the previous close", () => {
   const pf = { posiciones: [{ k: "MSFT", n: "Microsoft", q: 10, c: 19000, g: "Tecnología" }], efectivo: 1000 }, fx = 19, prior = { d: "2026-12-21", total: 10 * 100 * fx + 1000 };
   const v = M.value(pf, QUOTES, fx, DAY);
