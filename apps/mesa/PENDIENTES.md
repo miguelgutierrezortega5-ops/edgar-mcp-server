@@ -20,6 +20,9 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Hecho
 
+- 2026-12-27: **riesgo por cada $100** de cada posición sola, en Cartera y en las respuestas rápidas, que decían no tener ese dato.
+  Probado hacia atrás con 58 claves desde 2011: el rango se cumple y el orden también (el tercio con más riesgo dicho perdió 23% en el
+  promedio de su 5% peor, lo mismo que decía).
 - 2026-12-25: con la bolsa cerrada, el resultado del día se cuenta con el dólar del cierre, igual que en los avisos, y lo que el dólar
   hace después va aparte. Antes las dos cosas iban juntas y la pantalla no coincidía con el aviso de la noche.
 - 2026-12-24: en un día de cierre temprano, el dólar de la cuenta es el de la 1 PM de Nueva York y no el de las 4. Un cierre de México ya

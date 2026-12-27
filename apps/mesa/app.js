@@ -627,6 +627,18 @@ function portfolio() {
   draw("grupos", gs.map((g) => h`<div><span>${g.n}</span><i style="width:${((g.w / gs[0].w) * 100).toFixed(1)}%"></i><span>${M.pct(g.w, 0, false)}</span></div>`));
 }
 
+/** What each position risks for the same money. Its size hides it: a small one can be the riskiest. */
+function risks() {
+  const v = S.val, sim = v?.rows.length ? simFor("20") : null, list = sim ? sim.alone(Object.keys(S.amounts)) : [];
+  $("riesgosB").hidden = !list.length;
+  if (!list.length) return;
+  const all = S.show.riesgos, past = S.docs.riesgo.solas, left = Object.keys(S.amounts).filter((k) => !sim.has(k)).map(nameOf);
+  draw("riesgos", h`<p class="soft">Qué pasa con $100 en cada una, de hoy al ${M.shortDate(sim.due)}. Primero la que más pierde en sus casos malos.</p>
+    <table style="margin-top:10px"><thead><tr><th>Posición</th><th>Prob. de perder</th><th>5% peor</th><th>5% mejor</th></tr></thead><tbody>${(all ? list : list.slice(0, 5)).map((x) => h`<tr class="tap" data-do="pos" data-k="${x.k}"><td><button class="link" type="button" data-do="pos" data-k="${x.k}">${nameOf(x.k)}</button><small>${M.pct(S.amounts[x.k] / v.total, 1, false)} de tu cuenta</small></td><td>${M.prob(x.loss)}</td><td class="loss">${M.money(x.worst, true)}</td><td class="gain">${M.money(x.best, true)}</td></tr>`)}</tbody></table>
+    ${list.length > 5 ? h`<button class="btn alt wide" type="button" data-do="riesgos" style="margin-top:12px">${all ? "Ver solo las de más riesgo" : `Ver las ${list.length} posiciones`}</button>` : ""}
+    <p class="small soft" style="margin-top:12px">Estimación de cada una sola, con su historia desde 2008 y la volatilidad de hoy. Los dos 5% son promedios de los casos peores y de los mejores.${past ? ` Probada en ${M.num(past.n)} casos desde ${past.desde.slice(0, 4)}: ${M.pct(past.abajo, 1, false)} terminó peor que su caso malo de 1 de cada 20 y ${M.pct(past.arriba, 1, false)} mejor que el bueno; lo esperado es 5% y 5%.` : ""} ${left.length ? `Sin historia para calcular: ${left.join(", ")}.` : "Toca una para ver cuánto pesa en tu cuenta completa."}</p>`);
+}
+
 /** Dividends of the account: owed, paid since the first day on record, and the next ones. */
 function income() {
   const box = $("dividendosB"), today = M.dateIn(S.now, M.NY), soon = M.dateIn(S.now + 100 * M.DAY, M.NY);
@@ -696,7 +708,7 @@ const VIEW = {
   pronostico: [odds, gauges, scenarios, record, backtest, forecasts],
   mesa: [asks, meeting, ideas],
   simular: [simulator],
-  cartera: [portfolio, income, reconcile, limits, sources],
+  cartera: [portfolio, risks, income, reconcile, limits, sources],
 };
 
 /** One answer per symbol: an index uses the odds that are logged and scored (Pronóstico tab), the rest the simulator's. */
@@ -931,7 +943,8 @@ function context() {
     cuenta: { total: r(v.total), invertido: r(v.inv), efectivo: r(v.cash), tasa_efectivo_anual_pct: rate(), cambio_sesion: r(S.day.d), cambio_sesion_pct: +(S.day.dPct * 100).toFixed(2), despues_del_cierre_por_el_dolar: r(v.total - S.day.total), dolar: v.fx },
     posiciones: v.rows.map((x, i) => ({ clave: x.k, nombre: x.n, sector: x.g, valor: r(x.v), peso_pct: +(x.w * 100).toFixed(1), cambio_pct: x.dPct === null ? null : +(x.dPct * 100).toFixed(1), efecto_mxn: r(S.day.rows[i].d), ganancia_mxn: r(x.gain) })),
     riesgo_un_mes: s ? { vence: sim.due, prob_perder: +s.loss.toFixed(2), en_medio: r(s.median), uno_de_20_peor: r(s.p5), uno_de_20_mejor: r(s.p95), promedio_5pct_peor: r(s.worst), promedio_5pct_mejor: r(s.best) } : null,
-    aporte_al_5pct_peor_y_mejor: sim ? Object.fromEntries(Object.entries(sim.tails(S.amounts, v.cash)).map(([k, t]) => [k, [r(t.worst), r(t.best)]])) : null,
+    aporte_de_cada_posicion_al_5pct_peor_y_mejor_de_la_cuenta: sim ? Object.fromEntries(Object.entries(sim.tails(S.amounts, v.cash)).map(([k, t]) => [k, [r(t.worst), r(t.best)]])) : null,
+    cada_posicion_sola_en_un_mes_por_cada_100_pesos: sim ? Object.fromEntries(sim.alone(Object.keys(S.amounts)).map((x) => [x.k, { prob_perder: +x.loss.toFixed(2), en_medio: +x.median.toFixed(1), uno_de_20_peor: r(x.p5), uno_de_20_mejor: r(x.p95), promedio_5pct_peor: r(x.worst), promedio_5pct_mejor: r(x.best) }])) : null,
     indices: (S.docs.pronosticos?.indices ?? []).map((x) => ({ indice: x.n, vence: x.vence, base: x.base, prob_abajo: x.p["0"].p, prob_cae_5: x.p["-5"].p, prob_cae_10: x.p["-10"].p, prob_sube_5: x.p["5"].p, prob_sube_10: x.p["10"].p })),
     fechas: M.upcoming(S.agenda, S.now, 24 * 35).slice(0, 14).map((e) => `${M.when(e, S.now)}: ${e.n}${e.conf === false ? " (estimada)" : ""}`),
     junta: S.docs.mesa ? { fecha: S.docs.mesa.t, resumen: S.docs.mesa.resumen, a_favor_de_caida: S.docs.mesa.baja?.map((p) => p.x), a_favor_de_subida: S.docs.mesa.sube?.map((p) => p.x), que_la_cambiaria: S.docs.mesa.invalida?.map((p) => p.x) } : null,
@@ -1024,6 +1037,7 @@ const ACTIONS = {
   termo: () => { S.show.termo = !S.show.termo; update(); },
   noticias: () => { S.show.noticias = !S.show.noticias; update(); },
   dividendos: () => { S.show.dividendos = !S.show.dividendos; update(); },
+  riesgos: () => { S.show.riesgos = !S.show.riesgos; update(); },
   verFuentes: () => { closeSheet(); S.show.porFuente = true; go("cartera"); requestAnimationFrame(() => requestAnimationFrame(() => $("fuentes").closest("div.stack-s").scrollIntoView({ block: "start" }))); },
   z: () => { S.err.z = null; loadZ(S.tab === "simular" ? S.simH : "20"); },
   pos: (d) => detail(d.k),

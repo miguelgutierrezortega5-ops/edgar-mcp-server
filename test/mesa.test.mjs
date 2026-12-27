@@ -157,6 +157,10 @@ test("simulator: expected return, quantiles, costs and comparison", () => {
   near(s.p5, x[9] + (x[10] - x[9]) * (0.05 * 199 - 9), 1e-9);
   near(s.worst, M.mean(x.slice(0, 10)), 1e-9); near(s.best, M.mean(x.slice(-10)), 1e-9);
   near(s.loss, x.filter((v) => v < 0).length / 200);
+  // the same 100 pesos in each one: worst first, no repeats, and nothing invented for a symbol without history
+  const alone = sim.alone(["GLD", "SPY", "META", "SPY"]), spy = alone.find((a) => a.k === "SPY");
+  assert.deepEqual(alone.map((a) => a.k).sort(), ["GLD", "SPY"]); assert.ok(alone[0].worst <= alone[1].worst);
+  near(spy.worst * 10, s.worst, 1e-9); near(spy.best * 10, s.best, 1e-9); near(spy.loss, s.loss);
   const val = { rows: [{ k: "SPY", v: 1000, c: 800 }], cash: 500 };
   const plan = M.applyMoves(val, [{ de: "SPY", a: "GLD", m: 400 }, { de: "EF", a: "SPY", m: 9999 }]);
   const net = 400 * (1 - M.FEE), fees = 400 * M.FEE + net * M.FEE + 500 * M.FEE;
@@ -319,6 +323,29 @@ def fake(fn, uni, syms, since, mine=None, extra=None):
 sync.other_sources = fake
 r = sync.history_check(s, {"KO": {x: (100.0, 100.0) for x in days}}, {"KO": {}})
 assert (r["n"], r["malos"], r["ajustes"], r["lista"][0][:2]) == (12, 1, 1, ["KO", "2026-01-05"]), r
+print("ok")
+`;
+  assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");
+});
+
+test("sync.py: the backtest of each symbol by itself", () => {
+  const code = `
+import math, random, sys
+from datetime import date, timedelta
+sys.path.insert(0, "apps/mesa")
+import sync
+random.seed(7)
+m = sync.Model.__new__(sync.Model)
+m.n, m.cetes, m.prima, m.uni = 2600, 0.06, 0.045, {"AAA.MX": {}, "BBB": {}, "NEW": {}, "GLD": {"t": "no"}, "^SOX": {"t": "idx"}}
+m.cal = [date(2016, 1, 1) + timedelta(days=i) for i in range(m.n)]
+m.fxr = [0.0] + [random.gauss(0, 0.006) for _ in range(m.n - 1)]
+m.usd = {s: [0.0] + [random.gauss(0.0004, v) for _ in range(m.n - 1)] for s, v in (("AAA.MX", 0.01), ("BBB", 0.03), ("NEW", 0.02), ("GLD", 0.008), ("^SOX", 0.02))}
+m.raw = {s: {m.cal[2300 if s == "NEW" else 0]: 1} for s in m.usd}
+r = sync.coverage_alone(m)
+one = sync.coverage(m, {"BBB": 1.0}, 0.0, 20)
+# NEW has too few sessions of its own and an index is not something to hold: neither counts
+assert (r["simbolos"], r["n"], r["desde"]) == (3, 3 * one["n"], one["desde"]), (r, one)
+assert 0.01 <= r["abajo"] <= 0.1 and 0.01 <= r["arriba"] <= 0.1 and abs(r["perdio"] - r["dicho"]) < 0.12, r
 print("ok")
 `;
   assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");

@@ -22,8 +22,9 @@ decides. --z also compares ten years of history. `NO COINCIDEN` lines need a thi
 and pass it with --extra, e.g. {"eodhd": {"KO": {"2026-12-22": 93.28}}}.
 """
 import argparse, base64, bisect, json, math, os, random, re, struct, subprocess, sys, time, urllib.parse, urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
+from multiprocessing import get_context
 from statistics import mean
 from zoneinfo import ZoneInfo
 
@@ -433,6 +434,22 @@ def coverage(m, weights, cash, H, start=1000):
                 abajo2=part(lambda r: r[1] - extra < r[2]), arriba2=part(lambda r: r[1] - extra > r[3]))
 
 
+def coverage_one(job):
+    s, H, start = job
+    return coverage(coverage_alone.model, {s: 1.0}, 0.0, H, start)
+
+
+def coverage_alone(m, H=20):
+    """The same count for every symbol on its own, since it has its own prices, all together: whether the risk that the page
+    shows for a single position holds."""
+    jobs = [(s, H, max(1000, bisect.bisect_left(m.cal, min(m.raw[s])))) for s in m.usd if m.kind(s) in ("acc", "no")]
+    coverage_alone.model = m
+    with ProcessPoolExecutor(mp_context=get_context("fork")) as ex:  # the forks share the model
+        got = [c for c in ex.map(coverage_one, jobs, chunksize=4) if c]
+    n = sum(c["n"] for c in got)
+    return dict(n=n, simbolos=len(got), desde=min(c["desde"] for c in got), **{k: round(sum(c["n"] * c[k] for c in got) / n, 3) for k in ("abajo", "arriba", "perdio", "dicho")}) if n else None
+
+
 def options(uni, targets, out):
     script = os.path.join(REPO, "skills/objective-market-analysis/scripts/nasdaq_options.mjs")
     syms = sorted({u.get("iv", k) for k, u in uni.items() if u.get("t") not in ("vol", "tasa", "ref", "fx") and not k.endswith(".MX")} - {"^NDX", "^SOX", "^GSPC"})
@@ -650,6 +667,7 @@ def main():
                 buf += struct.pack(f"<{n}h", *[max(-32767, min(32767, round(x * 1000))) for x in zs[s]])
             save(f"z{H}", dict(simbolos=names, n=n, escala=1000, desde=m.cal[252].isoformat(), hasta=m.cal[-1 - H].isoformat(), indep=n // H, b64=base64.b64encode(bytes(buf)).decode()))
     risk["tipo"] = {s: m.kind(s) for s in m.usd} | {"USD": "usd"}
+    risk["solas"] = coverage_alone(m)
     save("riesgo", risk)
     save("pronosticos", dict(t=now, indices=index_odds(m, iv, 20, due["20"].isoformat()) + index_odds(m, iv, 125, due["125"].isoformat()),
                              prueba={str(H): odds_test(m, H) for H in (20, 125)}))

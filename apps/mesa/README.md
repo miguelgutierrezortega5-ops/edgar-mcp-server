@@ -45,6 +45,9 @@ task ids live in the app's own database. To find the app from any session, list 
 - **Backtest:** with today's holdings, `sync.py` repeats the simulator on one date every 20 (and 125) sessions since 2011, with
   only the windows finished by then, and counts how often the result fell outside its 5–95% range. The app shows it next
   to the forecasts. Today's holdings are known winners, so it also reports the count without that extra gain.
+- **Each position on its own:** the Cartera tab shows what 100 pesos in each one risk in a month (`Sim.alone`), and the quick answers
+  receive it. `sync.py` runs the same backtest for every symbol by itself and saves the count in `riesgo.solas`: over 10,122 cases
+  since 2011, 4.9% ended below the 5–95% range and 7.9% above it.
 - **Index odds:** 55% rescaled history since 1998, 20% the same without its drift, 25% option prices. `sync.py` also computes
   them, without options, at every past date since 2002 and compares them with what happened (`prueba`).
 - **Alarms on the data itself:** a price that the second source contradicts, a move above 30% without confirmation, a price
@@ -57,7 +60,7 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 
 | Document | Written by | Content |
 | --- | --- | --- |
-| `mercado/riesgo`, `pronosticos`, `historial`, `series` | `sync.py` | Volatilities and drifts (and `prueba`, the backtest of the current holdings), index odds, forecast log and score, one year of closes |
+| `mercado/riesgo`, `pronosticos`, `historial`, `series` | `sync.py` | Volatilities and drifts (and `prueba`, the backtest of the current holdings, and `solas`, that of each symbol by itself), index odds, forecast log and score, one year of closes |
 | `mercado/fuentes` | `sync.py` | `q: {SYMBOL: [[date, close, {source: price}, {source: market price at that source's hour}?], the day before]}`, `historia` (the ten-year comparison), `fallas` |
 | `mercado/dividendos` | `sync.py` | `d: {SYMBOL: [[ex-date, {source: dollars per share}, payment date or null, note?], ...]}`, `sig: {SYMBOL: [estimated ex-date, dollars or null]}`. A session may add the payment date or a `sec` amount from the company's own notice: later runs keep it |
 | `mercado/termometro`, `titulares` | `entorno.mjs` | Gauges with value, percentile, source and date; headlines and SEC filings by symbol |

@@ -408,6 +408,10 @@ globalThis.Mesa = (() => {
       for (const [s, v] of Object.entries(amounts)) { const r = this.returns(s); out[s] = { worst: mean(bad.map((i) => v * r[i])), best: mean(good.map((i) => v * r[i])) }; }
       return out;
     }
+    /** What 100 pesos in each asset risk on their own, whatever they weigh in the account; the worst first. */
+    alone(keys) {
+      return [...new Set(keys)].filter((k) => this.has(k)).map((k) => ({ k, ...this.stats(this.run({ [k]: 100 })) })).sort((a, b) => a.worst - b.worst);
+    }
     /** Average result of the account when an index ends in each band. bands: [[lo, hi], ...] with null for open ends. */
     scenarios(amounts, cash, k, bands) {
       const x = this.run(amounts, cash), r = this.returns(k);

@@ -230,8 +230,11 @@ export async function closes(list, { since, extra = {}, yahoo = true } = {}) {
   if (!httpGet) throw new Error("dist/ not found: run npm run build in the repo first.");
   const from = since ?? iso(Date.now() - 14 * DAY), get = (host, p, as = "json") => httpGet(host, p, { as }), px = { ...extra }, fallas = {}, hours = {}, pages = {};
   const add = (name, got) => { px[name] = { ...px[name] }; for (const [k, days] of Object.entries(got)) px[name][k] = { ...px[name][k], ...days }; }; // over what --extra brought
+  // The official sites answer in a few seconds or, when they are down for maintenance, after three long attempts: do not wait for those.
+  const patience = Date.now() - Date.parse(from) > 60 * DAY ? 120e3 : 20e3;
+  const inTime = (name, p) => (name === "yahoo" || name === "nasdaq" ? p : Promise.race([p, new Promise((_, no) => { setTimeout(no, patience, new Error("no respondió a tiempo")).unref(); })]));
   await Promise.all(Object.entries(SOURCES).filter(([n]) => yahoo || n !== "yahoo").map(async ([name, read]) => {
-    try { add(name, await read(list, from, get, hours, pages)); } catch (e) { fallas[name] = String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 140); }
+    try { add(name, await inTime(name, read(list, from, get, hours, pages))); } catch (e) { fallas[name] = String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 140); }
   }));
   add("nasdaq", sameClose(px, pages));
   let r = join(structuredClone(px), hours);

@@ -65,6 +65,8 @@ if (risk && z) {
     line(moves.map((m) => `${m.de} a ${m.a} ${M.money(m.m)}`).join(" + "), c.after);
     print(`\nComisión ${M.money(c.plan.cost)}, impuesto estimado ${M.money(c.plan.tax)}, le gana a no mover nada ${M.prob(c.beats)}${c.unknown.length ? `; sin historia propia: ${c.unknown.join(", ")}` : ""}`);
   }
+  const each = sim.alone(Object.keys(am)), cents = (x) => `${x.k} pierde ${M.prob(x.loss)}, ${M.money(x.worst, true)} / ${M.money(x.best, true)}`;
+  print(`\nPor cada $100, cada una sola (prom. 5% peor / 5% mejor): ${each.slice(0, 5).map(cents).join("; ")}${each.length > 5 ? `; la de menos riesgo, ${cents(each.at(-1))}` : ""}`);
   const past = risk.prueba?.[H];
   if (past) print(`\nPrueba hacia atrás (${past.n} periodos desde ${past.desde}): peor que su P5 ${M.pct(past.abajo, 1, false)}, mejor que su P95 ${M.pct(past.arriba, 1, false)}; perdió ${M.prob(past.perdio)} contra ${M.prob(past.dicho)} dicho`);
   const nd = sim.returns("^NDX"), acc = sim.run(am), mx = M.mean(nd), my = M.mean(acc);
