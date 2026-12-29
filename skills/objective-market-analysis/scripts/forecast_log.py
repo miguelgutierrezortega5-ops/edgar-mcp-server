@@ -43,8 +43,10 @@ def closes(sym, start):
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=30) as r:
         res = json.load(r)["chart"]["result"][0]
     # While a session is open its daily bar holds the live price, not a close: leave it out.
-    session = res["meta"].get("currentTradingPeriod", {}).get("regular", {})
-    open_from = session.get("start") if datetime.now(timezone.utc).timestamp() < session.get("end", 0) else None
+    session, now, quoted = res["meta"].get("currentTradingPeriod", {}).get("regular", {}), datetime.now(timezone.utc).timestamp(), res["meta"].get("regularMarketTime")
+    # So does it for some minutes after the bell where quotes come up to 20 minutes late (lagging in closes.mjs).
+    late = 0 <= now - session.get("end", 0) < 1500 and (quoted or 0) < session["end"] - 60
+    open_from = session.get("start") if now < session.get("end", 0) or late else None
     ts, quote, out = res.get("timestamp") or [], res["indicators"]["quote"][0], {}
     if sym.endswith("=X"):  # a currency's daily "close" is that of the day before: use the next bar's opening, the evening in New York
         return [(datetime.fromtimestamp(t + 21600, tz=timezone.utc).date().isoformat(), float(o)) for t, o in zip(ts, quote["open"][1:]) if o]
@@ -52,8 +54,7 @@ def closes(sym, start):
     for t, c in zip(ts, quote["close"]):
         if c is not None and not (open_from and t >= open_from):
             out[datetime.fromtimestamp(t + off, tz=timezone.utc).date().isoformat()] = float(c)
-    quoted, now = res["meta"].get("regularMarketTime"), datetime.now(timezone.utc).timestamp()
-    if quoted and res["meta"].get("regularMarketPrice") and not session.get("start", 0) <= now < session.get("end", 0):
+    if quoted and res["meta"].get("regularMarketPrice") and not late and not session.get("start", 0) <= now < session.get("end", 0):
         # around midnight in New York the day's bar is empty: the quote of a finished session is its close
         out.setdefault(datetime.fromtimestamp(quoted + off, tz=timezone.utc).date().isoformat(), float(res["meta"]["regularMarketPrice"]))
     return sorted(out.items())

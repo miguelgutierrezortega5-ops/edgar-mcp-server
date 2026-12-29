@@ -18,6 +18,9 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Hecho
 
+- 2026-12-29: un precio con 20 minutos de retraso ya no pasa por cierre justo después de la campana (pasó con dos acciones de Corea), y lo
+  que una fuente dice hoy va antes de lo que se guardó de ella. El cierre de la cuenta es provisional mientras algún precio tenga una sola
+  fuente: se vuelve a calcular en las cinco sesiones siguientes. Antes quedaba fijo con el precio de esa tarde, y el oficial de México sale después.
 - 2026-12-28: el Kospi ya no cuenta como confirmado por EODHD, que lo copia de Yahoo. Contaba desde el 23 de diciembre.
 - 2026-12-28: **¿le gano al mercado?** en Cartera: la cuenta desde su primer cierre guardado, junto al mismo dinero en el S&P 500, en
   Cetes y en la misma mezcla que tenía de acciones y efectivo, que separa lo que aportan las posiciones de lo que aporta el efectivo.

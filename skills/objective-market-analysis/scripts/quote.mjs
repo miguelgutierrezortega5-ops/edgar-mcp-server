@@ -1,8 +1,10 @@
 // Last session and price now (pre- and after-market included), from Yahoo's chart API, next to Nasdaq's own price of US shares, funds,
-// ^NDX and ^SOX. "NO COINCIDE" marks a gap over 0.3% (1.5% after hours); "sin segunda fuente", what Nasdaq does not have: confirm that one elsewhere.
+// ^NDX and ^SOX. "AÚN NO ES EL CIERRE" marks a price from before the bell of an exchange that quotes 20 minutes late: ask again after
+// that time. "NO COINCIDE" marks a gap over 0.3% (1.5% after hours); "sin segunda fuente", what Nasdaq does not have: confirm that one elsewhere.
 // Usage: node quote.mjs [--since YYYY-MM-DD] SYM...   (Nasdaq needs npm run build in the repo)
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { lagging } from "./closes.mjs";
 
 const H = { headers: { "User-Agent": "Mozilla/5.0 (objective-market-analysis)" } };
 const args = process.argv.slice(2);
@@ -54,7 +56,7 @@ const rows = await Promise.all(args.map(async (s) => {
     const other = (await second)[s], agree = other && [last, close].some((x) => Math.abs(other / x - 1) <= (open ? 0.003 : 0.015));
     const base = since ? [...days].filter((x) => x[0] <= since).sort().at(-1) : null;
     return `${s.padEnd(10)} ${date.slice(5)} ${close.toFixed(2)} ${pct(close, prev)} (antes ${prev.toFixed(2)}, ${of})`
-      + ` @${new Date(R.regularMarketTime * 1000).toISOString().slice(11, 16)}Z`
+      + ` @${new Date(R.regularMarketTime * 1000).toISOString().slice(11, 16)}Z${lagging(R, now) ? " AÚN NO ES EL CIERRE" : ""}`
       + (agree ? ` = nasdaq ${other}` : other ? ` NO COINCIDE nasdaq ${other}` : " sin segunda fuente")
       + (late ? ` | fuera de horario ${last.toFixed(2)} ${pct(last, close)} @${new Date(m.timestamp[k] * 1000).toISOString().slice(11, 16)}Z` : "")
       + (base ? ` | vs ${base[0]} ${pct(last, base[1])}` : "")

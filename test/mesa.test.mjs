@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { test } from "node:test";
 
-import { closeDate, closingHour, independent, instant, join, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
+import { closeDate, closingHour, independent, instant, join, lagging, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
 import { cut, expected, quoted } from "../skills/objective-market-analysis/scripts/dividends.mjs";
 
 await import("../apps/mesa/engine.js");
@@ -277,6 +277,13 @@ test("several sources: the majority decides, the official series rules volatilit
   assert.deepEqual(settle("MXN=X", { fed: 19.5 }), { c: 19.5, ok: ["fed"], no: [] });
 });
 
+test("several sources: right after the bell a delayed quote is not the close yet", () => {
+  const end = 1798525800, meta = (t) => ({ regularMarketTime: t, currentTradingPeriod: { regular: { start: end - 23400, end } } });
+  assert.deepEqual([lagging(meta(end - 660), end + 660), lagging(meta(end - 1200), end)], [true, true]); // eleven minutes after it, with a price from eleven minutes before
+  assert.deepEqual([lagging(meta(end - 20), end + 660), lagging(meta(end), end + 1)], [false, false]); // a trade at the bell is the close
+  assert.deepEqual([lagging(meta(end - 660), end + 1500), lagging(meta(end - 660), end - 1), lagging({}, end), lagging(undefined, end)], [false, false, false, false]); // later on, the last trade of the day is
+});
+
 test("several sources: a connector's close that is a copy of Yahoo's confirms nothing", () => {
   const own = { "^VIX": { "2026-12-24": 14.82 }, KO: { "2026-12-24": 94.075 }, "005930.KS": { "2026-12-24": 183700 } };
   assert.deepEqual(independent({ ...own, "^KS11": { "2026-12-24": 5246.4302, "2026-12-28": 5139.09 } }), own); // 5246.43 in 32 bits
@@ -363,6 +370,19 @@ for clock, n in ((start + 3600, 3), (start + 30000, 4)):  # an empty bar takes t
     empty = {x: v for x, v in raw.items() if x != d[3]}
     sync.Sources.last_close(empty, quote)
     assert len(empty) == n and (n == 3 or empty[d[3]][0] == 104.0), empty
+# an exchange that quotes 20 minutes late: just after the bell neither its bar nor its quote is the close
+slow = {**quote, "regularMarketTime": start + 23400 - 660, "regularMarketPrice": 103.7}
+for clock, n in ((start + 23400 + 600, 3), (start + 23400 + 1500, 4)):
+    sync.time.time = lambda: clock
+    empty = {x: v for x, v in raw.items() if x != d[3]}
+    sync.Sources.last_close(empty, slow)
+    assert (len(empty), len(sync.Sources.finished(raw, slow))) == (n, n), (clock, empty)
+# what Yahoo says now of a finished session goes before what a session saved
+sync.other_sources, sync.fx_closes, official = (lambda *a, **k: ({}, {})), (lambda: ({}, 19.9)), sync.other_sources
+s, now = sync.Sources({"KO": {}}, "", None, {"KO": [["2026-12-22", 103.7, {"yahoo": 103.7}], ["2026-12-21", 102.0, {"yahoo": 102.0}]]}), {"KO": {x: v for x, v in raw.items() if x != d[3]}}
+s.apply(now, {"KO": quote})
+assert now["KO"][d[3]][0] == 104.0, now
+sync.other_sources = official
 s = sync.Sources({"KO": {}}, "")
 days = [date(2026, 1, x) for x in range(1, 13)]
 def fake(fn, uni, syms, since, mine=None, extra=None):
@@ -403,6 +423,34 @@ full = [dict(t="2026-12-23T15:00:00Z")] * 40
 done["2026-12-21"]["ap"], done["2026-12-24"]["ap"] = 3.0, 1.0
 sync.beside_market(done, spy, full)
 assert [r.get("ap") for r in done.values()] == [3.0, 15.5, None, None], done  # what a full log has forgotten is kept
+print("ok")
+`;
+  assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");
+});
+
+test("sync.py: a close stays provisional until every price has two sources", () => {
+  const code = `
+import sys
+from datetime import date
+sys.path.insert(0, "apps/mesa")
+import sync
+D = [date(2026, 12, x) for x in (15, 16, 17, 18, 21, 22, 23)]
+fxc = {d: 20.0 for d in D}
+raw = {"MSFT": {d: (100.0, 1) for d in D}, "WALMEX.MX": {d: (50.0, 1) for d in D}}
+two = lambda k, d: 2 if k == "MSFT" or d != D[-1] else 1  # today only one source has the Mexican share
+pf = dict(desde="2026-12-16", efectivo=10.0, posiciones=[dict(k="MSFT", q=2), dict(k="WALMEX.MX", q=3)])
+done = {"2026-12-16": dict(d="2026-12-16", total=1.0, f=[1, 2]), "2026-12-17": dict(d="2026-12-17", total=2.0, f=[1, 2], ap=7.0), "2026-12-18": dict(d="2026-12-18", total=3.0, f=[2, 2]), "2026-12-21": dict(d="2026-12-21", total=4.0)}
+sync.account_closes(done, pf, [], fxc, raw, two)
+got = lambda: {k: (r["total"], tuple(r.get("f", ()))) for k, r in sorted(done.items())}
+# before the first record, nothing; six sessions back, or without a count, what was saved stays; a provisional one is worked out again
+assert got() == {"2026-12-16": (1.0, (1, 2)), "2026-12-17": (4160.0, (2, 2)), "2026-12-18": (3.0, (2, 2)), "2026-12-21": (4.0, ()), "2026-12-22": (4160.0, (2, 2)), "2026-12-23": (4160.0, (1, 2))}, got()
+assert done["2026-12-17"]["ap"] == 7.0
+raw["WALMEX.MX"][D[-1]] = (51.0, 1)  # the exchange publishes its price: the day changes once and is then final
+sync.account_closes(done, pf, [], fxc, raw, lambda k, d: 2)
+assert got()["2026-12-23"] == (4163.0, (2, 2))
+raw["WALMEX.MX"][D[-1]] = (60.0, 1)
+sync.account_closes(done, pf, [], fxc, raw, lambda k, d: 2)
+assert got()["2026-12-23"] == (4163.0, (2, 2))
 print("ok")
 `;
   assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");

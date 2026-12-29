@@ -104,6 +104,27 @@ def holdings_on(d, pf, ops):
     return cur
 
 
+def account_closes(done, pf, ops, fxc, raw, agreed):
+    """Adds to the saved closes, {day: {...}}, those that are missing. One with a price that a single source gave is provisional (the Mexican
+    exchange publishes its closing price an hour or more after the others): during the next five sessions every run works it out again."""
+    recent = sorted(fxc)[-5:]
+    for d in sorted(fxc):
+        k, held, tot = d.isoformat(), holdings_on(d, pf, ops), 0.0
+        old = done.get(k)
+        sure, of = (old or {}).get("f", (0, 0))
+        if k < pf.get("desde", k) or old and not (d in recent and sure < of):
+            continue
+        for p in held["posiciones"]:
+            h = raw.get(p["k"]) or {}
+            ks = [x for x in h if x <= d]
+            if not ks:
+                break  # a symbol without prices would understate the account: leave the day out
+            tot += p["q"] * h[max(ks)][0] * (1 if p["k"].endswith(".MX") else fxc[d])
+        else:
+            sure = sum(agreed(p["k"], d) > 1 for p in held["posiciones"])
+            done[k] = {**(old or {}), **dict(d=k, inv=round(tot, 2), ef=held["efectivo"], total=round(tot + held["efectivo"], 2), fx=round(fxc[d], 4), f=[sure, len(held["posiciones"])])}
+
+
 def beside_market(done, spy, ops):
     """Adds to each saved close what the app needs to compare the account with the market: `sp`, the S&P 500 fund in dollars, and `ap`,
     the pesos that came in or out of the account by that close, as the app wrote them in its change log."""
@@ -213,10 +234,16 @@ class Sources:
                         self.extra.setdefault(src, {}).setdefault(k, {}).setdefault(d, p)
 
     @staticmethod
+    def lagging(meta):
+        """Some exchanges' quotes come up to 20 minutes late: right after the bell the last price is still one from before it (closes.mjs)."""
+        end = ((meta.get("currentTradingPeriod") or {}).get("regular") or {}).get("end", 0)
+        return 0 <= time.time() - end < 25 * 60 and (meta.get("regularMarketTime") or 0) < end - 60
+
+    @staticmethod
     def finished(raw, meta):
         """Dates with a close: during a session, today's bar holds a price."""
         s = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
-        end = datetime.fromtimestamp(s["start"] + meta.get("gmtoffset", 0), tz=timezone.utc).date() if time.time() < s.get("end", 0) else date.max
+        end = datetime.fromtimestamp(s["start"] + meta.get("gmtoffset", 0), tz=timezone.utc).date() if time.time() < s.get("end", 0) or Sources.lagging(meta) else date.max
         return [d for d in sorted(raw) if d < end]
 
     @staticmethod
@@ -224,7 +251,7 @@ class Sources:
         """Around midnight in New York Yahoo leaves the day's bar empty, and some days stay so: its quote of a finished session is the
         close."""
         s, t = (meta.get("currentTradingPeriod") or {}).get("regular") or {}, meta.get("regularMarketTime")
-        if raw and t and meta.get("regularMarketPrice") and not s.get("start", 0) <= time.time() < s.get("end", 0):
+        if raw and t and meta.get("regularMarketPrice") and not s.get("start", 0) <= time.time() < s.get("end", 0) and not Sources.lagging(meta):
             day = datetime.fromtimestamp(t + meta.get("gmtoffset", 0), tz=timezone.utc).date()
             if day not in raw:
                 near = raw[max(raw)]
@@ -243,8 +270,8 @@ class Sources:
         fx, today = "MXN=X", datetime.now(NY).date()
         for k in raw:
             if k != fx:
+                self.last_close(raw[k], meta.get(k, {}))  # what Yahoo says now goes before what it said when a session saved it
                 self.remember(k, raw[k])
-                self.last_close(raw[k], meta.get(k, {}))
         since, old = today - timedelta(days=14), other_sources(os.path.join(self.out, "oficial.json"), self.uni, OFFICIAL, date(1998, 1, 1), extra=self.extra)[0]
         for k in OFFICIAL:
             if k == fx:  # today's fixing in Frankfurt is not a close
@@ -648,7 +675,7 @@ def main():
     ap.add_argument("--salida", required=True)
     ap.add_argument("--cartera")
     ap.add_argument("--operaciones", help="the app's change log, to value past closes with the holdings of that day")
-    ap.add_argument("--cierres", help="closes already saved: they are kept and only missing days are added")
+    ap.add_argument("--cierres", help="closes already saved: they are kept, and only the missing days and the provisional ones are worked out")
     ap.add_argument("--z", action="store_true")
     ap.add_argument("--sin-opciones", action="store_true")
     ap.add_argument("--iv", help="reuse an options file written by an earlier run")
@@ -743,19 +770,7 @@ def main():
         pf = json.load(open(a.cartera))
         ops = json.load(open(a.operaciones)).get("items", []) if a.operaciones else []
         done = {r["d"]: r for r in json.load(open(a.cierres)).get("dias", [])} if a.cierres else {}
-        for d in sorted(fxc):
-            if d.isoformat() in done or d.isoformat() < pf.get("desde", d.isoformat()):
-                continue
-            held, tot = holdings_on(d, pf, ops), 0.0
-            for p in held["posiciones"]:
-                h = m.raw.get(p["k"]) or {}
-                ks = [x for x in h if x <= d]
-                if not ks:
-                    break  # a symbol without prices would understate the account: leave the day out
-                tot += p["q"] * h[max(ks)][0] * (1 if p["k"].endswith(".MX") else fxc[d])
-            else:
-                sure = sum(src.agreed(p["k"], d) > 1 for p in held["posiciones"])
-                done[d.isoformat()] = dict(d=d.isoformat(), inv=round(tot, 2), ef=held["efectivo"], total=round(tot + held["efectivo"], 2), fx=round(fxc[d], 4), f=[sure, len(held["posiciones"])])
+        account_closes(done, pf, ops, fxc, m.raw, src.agreed)
         beside_market(done, m.raw["SPY"], ops)
         save("cierres", dict(t=now, dias=[done[d] for d in sorted(done)][-400:]))
         worth = {}

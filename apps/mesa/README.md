@@ -30,6 +30,8 @@ task ids live in the app's own database. To find the app from any session, list 
   daily dollar is a day late and its VIX has wrong days. `--z` repeats the comparison over ten years.
   Some nights Yahoo leaves the day's close empty, or loses it for good, and the Mexican exchange only publishes the current day: the
   closes already saved in `mercado/fuentes` (`--fuentes`) fill those gaps, so always pass that document.
+  Seoul, Taipei, Mexico and Cboe quote up to 20 minutes late: right after their bell the last price is not the close, and no script takes
+  it for one (`lagging`); `quote.mjs` marks it as "AÚN NO ES EL CIERRE".
 - **Fallback:** the prices saved by the last session (`cotiz`). Every screen says which one it is using and its hour.
 - **Day's change:** units held since the previous close × (price × dollar now − previous close × dollar at that close),
   plus what was bought or sold today at the price paid. The dollar at the close comes from `cierres`. Once a session has saved a
@@ -77,7 +79,7 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 | `mercado/ideas` | session | Cheap-stock filter: `titulo, nota, vence, filas[]` |
 | `data/users/me/cartera` | **the person, in the app** | `posiciones: [{k, n, q, c, g}], efectivo, efe, tasa, act, desde`; `efe` is the day the cash was typed: dividends paid later are not in it. A session changes it only when the person sends a newer portfolio in the chat |
 | `data/users/me/operaciones` | app | Change log, newest first, 40 at most; `antes` is the portfolio before each change, `ap` the pesos that came in (or out, negative) with it |
-| `data/users/me/cierres` | `sync.py` | Account value and dollar at each US close, with `sp`, the S&P 500 fund, and `ap`, the money that came in or out. Saved values are never recalculated |
+| `data/users/me/cierres` | `sync.py` | Account value and dollar at each US close, with `sp`, the S&P 500 fund, and `ap`, the money that came in or out. `f: [positions with two sources, positions]`: while the first is smaller the day is provisional, and the runs of the next five sessions work it out again; after that it never changes |
 | `data/users/me/cotiz` | `sync.py` | Last prices seen by a session |
 | `data/users/me/mesa` | session | Last meeting: `titulo, correccion?, resumen, roles[{r, dice, puntos[{e, x}]}], baja[], sube[], invalida[]` |
 | `data/users/me/alertas` | session | `items: [{t, titulo, txt, urgente}]`, newest first, 14 at most |
