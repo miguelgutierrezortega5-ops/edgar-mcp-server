@@ -45,6 +45,14 @@ task ids live in the app's own database. To find the app from any session, list 
 - **Backtest:** with today's holdings, `sync.py` repeats the simulator on one date every 20 (and 125) sessions since 2011, with
   only the windows finished by then, and counts how often the result fell outside its 5–95% range. The app shows it next
   to the forecasts. Today's holdings are known winners, so it also reports the count without that extra gain.
+- **Against the market:** the Cartera tab puts the account, since its first saved close, beside the same money in the S&P 500 (its fund SPY,
+  in pesos, with dividends), in 28-day Cetes renewed at each auction, and in both, split as the account was between shares and cash on
+  the first day (`versus`). The last one is the fair rival: what is left of the difference comes from the positions. The account gets the
+  interest of its cash and the dividends that its total does not show yet. Money that comes in or goes out does so on the same day in the
+  four. `Sim.apart` says how far apart the positions and the index end by chance alone; tested every 20 sessions since 2011 with one
+  portfolio, 3% ended below that range and 2% above it (5% expected), leaving out the extra gain of holdings already known to have won.
+- **Deposits:** when the person types their cash, the app proposes how much of the change is a deposit or a withdrawal and how much is
+  interest and dividends (`deposit`), and they can correct it. It is saved as `ap` with the change, and `sync.py` copies it to the close.
 - **Each position on its own:** the Cartera tab shows what 100 pesos in each one risk in a month (`Sim.alone`), and the quick answers
   receive it. `sync.py` runs the same backtest for every symbol by itself and saves the count in `riesgo.solas`: over 10,122 cases
   since 2011, 4.9% ended below the 5–95% range and 7.9% above it.
@@ -61,15 +69,15 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 | Document | Written by | Content |
 | --- | --- | --- |
 | `mercado/riesgo`, `pronosticos`, `historial`, `series` | `sync.py` | Volatilities and drifts (and `prueba`, the backtest of the current holdings, and `solas`, that of each symbol by itself), index odds, forecast log and score, one year of closes |
-| `mercado/fuentes` | `sync.py` | `q: {SYMBOL: [[date, close, {source: price}, {source: market price at that source's hour}?], the day before]}`, `historia` (the ten-year comparison), `fallas` |
+| `mercado/fuentes` | `sync.py` | `q: {SYMBOL: [[date, close, {source: price}, {source: market price at that source's hour}?], the day before]}`, `historia` (the ten-year comparison), `cetes: [[settlement date, % a year], ...]`, `fallas` |
 | `mercado/dividendos` | `sync.py` | `d: {SYMBOL: [[ex-date, {source: dollars per share}, payment date or null, note?], ...]}`, `sig: {SYMBOL: [estimated ex-date, dollars or null]}`. A session may add the payment date or a `sec` amount from the company's own notice: later runs keep it |
 | `mercado/termometro`, `titulares` | `entorno.mjs` | Gauges with value, percentile, source and date; headlines and SEC filings by symbol |
 | `mercado/noticias` | session | `items: [{t, x: text in Spanish, k?: symbols, m: [{n: outlet, u: link}]}]`. Only facts with two outlets or an official source |
 | `mercado/agenda` | session | `items: [{t: ISO instant or f: date, n, nota?, k?: symbol(s), conf?: false}]` |
 | `mercado/ideas` | session | Cheap-stock filter: `titulo, nota, vence, filas[]` |
 | `data/users/me/cartera` | **the person, in the app** | `posiciones: [{k, n, q, c, g}], efectivo, efe, tasa, act, desde`; `efe` is the day the cash was typed: dividends paid later are not in it. A session changes it only when the person sends a newer portfolio in the chat |
-| `data/users/me/operaciones` | app | Change log, newest first; `antes` is the portfolio before each change |
-| `data/users/me/cierres` | `sync.py` | Account value and dollar at each US close. Saved days are never recalculated |
+| `data/users/me/operaciones` | app | Change log, newest first, 40 at most; `antes` is the portfolio before each change, `ap` the pesos that came in (or out, negative) with it |
+| `data/users/me/cierres` | `sync.py` | Account value and dollar at each US close, with `sp`, the S&P 500 fund, and `ap`, the money that came in or out. Saved values are never recalculated |
 | `data/users/me/cotiz` | `sync.py` | Last prices seen by a session |
 | `data/users/me/mesa` | session | Last meeting: `titulo, correccion?, resumen, roles[{r, dice, puntos[{e, x}]}], baja[], sube[], invalida[]` |
 | `data/users/me/alertas` | session | `items: [{t, titulo, txt, urgente}]`, newest first, 14 at most |
@@ -120,8 +128,11 @@ units are still the old ones, multiply them by the ratio (the cost stays), add t
 so that it can be undone, and tell the person. If the account does not match the previous close, find out why before
 writing `cierres`.
 
-Pass `--cetes` with the last 28-day auction (Tuesdays, confirmed in two sources) when it is not the default: it sets what cash
-earns in the simulator and in the app.
+The rate of Cetes, which sets what cash earns, comes from Banco de México's table of weekly auctions (Tuesdays); `mercado/fuentes` keeps
+the older ones. Check a new rate in a second source before quoting it. `--cetes` replaces it when the table does not answer.
+
+When the person sends a newer portfolio in the chat, add to `operaciones` the entry that the app would have written, with its `antes` and
+its `ap` (the new total minus the old one at the same prices, minus interest and dividends): without it a deposit would look like a gain.
 
 `sync.py` accepts the files exactly as `ArtifactData` saves them. Add `--z` once a month to renew the simulator's
 history and the ten-year comparison between sources, and publish `z20.json` and `z125.json` again next to the page. The page itself is published with the

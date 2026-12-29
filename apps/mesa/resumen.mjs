@@ -52,6 +52,14 @@ if (divs.some((x) => x.state === "pendiente" || x.state === "pagado")) print(`\n
 for (const r of val.rows.filter((x) => x.div)) print(`${r.n} cotiza ${day} sin su dividendo de ${M.num(r.div.usd, 4)} USD (${r.div.ok} fuentes): ${M.pct(r.dPct)} en precio, ${M.pct(r.div.pct)} con él, ${M.money(r.div.mxn)} por cobrar`);
 
 const risk = read("riesgo"), z = read(`z${H}`), odds = read("pronosticos");
+const vs = M.beside({ cierres: read("cierres"), fuentes: read("fuentes"), dividendos: read("dividendos"), cartera }, divs);
+if (vs) {
+  const side = (n, x) => `${n} ${M.money(x, true)} (${M.pct(x / vs.put, 2)})`, z20 = read("z20"), am = {};
+  for (const r of val.rows) am[r.k] = (am[r.k] ?? 0) + r.v;
+  const far = risk && z20 && val.rows.length ? new M.Sim(z20, risk, "20").apart(am, vs.n) : null;
+  print(`\nContra el mercado, del cierre del ${M.shortDate(vs.from)} al del ${M.shortDate(vs.to)} (${vs.n} sesiones): ${side("la cuenta", vs.me)}, con ${M.money(vs.interest)} de intereses y ${M.money(vs.dividends)} de dividendos que no están en su saldo; ${side(`la misma mezcla, ${Math.round(vs.w * 100)}% S&P 500 y el resto en Cetes,`, vs.mix)}; ${side("todo S&P 500", vs.spy)}; ${side("todo Cetes", vs.cetes)}`);
+  print(`Por sus posiciones ${M.money(vs.me - vs.mix, true)}${far ? `; por puro azar quedaría entre ${M.money(far[0], true)} y ${M.money(far[1], true)} en 9 de cada 10 casos (estimación)` : ""}`);
+}
 if (risk && z) {
   const sim = new M.Sim(z, risk, H), am = {};
   for (const r of val.rows) am[r.k] = (am[r.k] ?? 0) + r.v;

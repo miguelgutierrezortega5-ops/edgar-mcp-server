@@ -315,6 +315,45 @@ globalThis.Mesa = (() => {
     return val.total - val.d - prior.total;
   }
 
+  // ---------- The account beside the market ----------
+  /** What 1 peso becomes in 28-day Cetes renewed at each auction. rates: [[settlement date, % a year], ...], oldest first. */
+  function cetes(rates, from, to) {
+    const end = Date.parse(to), rate = (d) => (rates.filter((r) => r[0] <= d).at(-1) ?? rates[0])[1];
+    let t = Date.parse(from), g = 1;
+    for (let n; t < end; t += n * DAY) { n = Math.min(28, Math.round((end - t) / DAY)); g *= 1 + (rate(iso(t)) / 100) * (n / 360); }
+    return g;
+  }
+  /** What the account earned until its last saved close and its total does not show: the interest of its cash since the person typed it,
+   * at the rate of Cetes, and the dividends that left the price since the first close. `divs` = dividends(...). */
+  function unseen(dias, rates, cartera, divs) {
+    const a = dias[0].d, b = dias.at(-1), typed = cashDay(cartera) ?? a;
+    return {
+      interest: rates?.length ? b.ef * (cetes(rates, typed > a ? typed : a, b.d) - 1) : 0,
+      dividends: divs.filter((x) => (x.state === "pendiente" || x.state === "pagado") && !x.guess && x.ex <= b.d).reduce((s, x) => s + (x.mxn ?? 0), 0),
+    };
+  }
+  /** Pesos won or lost by the account (me) between its first and last saved closes, and by the same money in the S&P 500 (spy), in Cetes and
+   * in both, split as the account was between shares and cash on the first day (mix). Whatever came in or out (`ap` of a close) does so
+   * on the same day in the four. A close carries `sp`, the S&P 500 fund's price in dollars; cuts: its dividends [[ex-date, dollars], ...],
+   * reinvested. No fees or taxes in any of them. null while there are not two closes with prices. */
+  function versus(dias, rates, cuts = [], own = 0) {
+    const a = dias?.[0], b = dias?.at(-1);
+    if (!(a?.total > 0) || a.d === b.d || !rates?.length) return null;
+    const puts = [[a, a.total], ...dias.slice(1).filter((d) => d.ap).map((d) => [d, d.ap])];
+    if (![b, ...puts.map((p) => p[0])].every((d) => d.sp > 0 && d.fx > 0)) return null;
+    const price = (ex) => dias.find((d) => d.d >= ex && d.sp > 0).sp, w = a.inv / a.total, put = puts.reduce((s, p) => s + p[1], 0);
+    const grown = (f) => puts.reduce((s, [d, m]) => s + m * f(d), 0) - put;
+    const spy = grown((d) => cuts.filter(([ex]) => ex > d.d && ex <= b.d).reduce((g, [ex, usd]) => g * (1 + usd / price(ex)), (b.sp * b.fx) / (d.sp * d.fx)));
+    const safe = grown((d) => cetes(rates, d.d, b.d));
+    return { from: a.d, to: b.d, n: sessionsBetween(a.d, b.d), put, w, me: b.total + own - put, spy, cetes: safe, mix: w * spy + (1 - w) * safe };
+  }
+  /** versus() from the app's documents, with what unseen() found. `divs` = dividends(...). */
+  function beside({ cierres, fuentes, dividendos, cartera }, divs) {
+    const dias = cierres?.dias ?? [], own = dias.length ? unseen(dias, fuentes?.cetes, cartera, divs) : null;
+    const v = own && versus(dias, fuentes?.cetes, (dividendos?.d?.SPY ?? []).map((r) => [r[0], payout(r).usd]), own.interest + own.dividends);
+    return v && { ...v, ...own };
+  }
+
   /** Share of the account by sector, cash included, largest first. */
   function groups(val) {
     const g = {};
@@ -348,6 +387,14 @@ globalThis.Mesa = (() => {
     return /^(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : null;
   }
   const round = (x, d) => Math.round((x + Number.EPSILON) * 10 ** d) / 10 ** d;
+  /** The deposit, or the withdrawal (negative), that best explains a change of cash. `own`: the interest and dividends that may be in it, an
+   * estimate. People move round figures, so it is the roundest one that leaves between nothing and all of `own`; 0 when `own` is enough. */
+  function deposit(change, own, slack) {
+    if (change > -slack && change < own + slack) return 0;
+    const lo = change - own - 20, hi = change + 20;
+    for (const step of [10000, 5000, 1000, 500, 100, 50]) { const x = Math.ceil(lo / step) * step; if (x && x <= hi) return x; }
+    return Math.round(change - own);
+  }
 
   // ---------- Simulator: joint filtered history of every asset, in pesos ----------
   function quantile(sorted, p) {
@@ -411,6 +458,12 @@ globalThis.Mesa = (() => {
     /** What 100 pesos in each asset risk on their own, whatever they weigh in the account; the worst first. */
     alone(keys) {
       return [...new Set(keys)].filter((k) => this.has(k)).map((k) => ({ k, ...this.stats(this.run({ [k]: 100 })) })).sort((a, b) => a.worst - b.worst);
+    }
+    /** How far apart these positions and the same money in the S&P 500 end after n sessions by chance alone, no one better than the
+     * other: [1 in 20 below, 1 in 20 above], in pesos. */
+    apart(amounts, n) {
+      const all = Object.values(amounts).reduce((a, b) => a + b, 0), x = this.run({ ...amounts, SPY: (amounts.SPY ?? 0) - all }, 0, 0, true).sort(), k = Math.sqrt(n / this.H);
+      return [quantile(x, 0.05) * k, quantile(x, 0.95) * k];
     }
     /** Average result of the account when an index ends in each band. bands: [[lo, hi], ...] with null for open ends. */
     scenarios(amounts, cash, k, bands) {
@@ -576,6 +629,6 @@ globalThis.Mesa = (() => {
     return h < 36 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
   }
 
-  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, payout, cutsOn, asTraded, heldOn, cashDay, dividends, dividendDates, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, atClose, mismatch, groups, trade, typed, round, quantile, mean, Sim, applyMoves, compareMoves,
+  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, payout, cutsOn, asTraded, heldOn, cashDay, dividends, dividendDates, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, atClose, mismatch, cetes, unseen, versus, beside, groups, trade, typed, round, deposit, quantile, mean, Sim, applyMoves, compareMoves,
     standing, share, bands, attention, upcoming, stop, num, money, pct, prob, outOf, weekday, shortDate, clock, when, cap, ago, get zone() { return zone; }, set zone(z) { zone = z; } };
 })();

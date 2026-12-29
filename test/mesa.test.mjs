@@ -102,6 +102,35 @@ test("account: the session is told with the dollar of its close, and what the do
   assert.equal(usd(2, null).length, 1); assert.equal(usd(3, now).length, 0);
 });
 
+test("account beside the market: the same money on the same days in the S&P 500, in Cetes and in the account's own mix", () => {
+  const rates = [["2026-12-03", 6], ["2026-12-31", 12]], c = (days, r) => 1 + (r / 100) * (days / 360);
+  near(M.cetes(rates, "2026-12-04", "2026-12-14"), c(10, 6), 1e-12);
+  near(M.cetes(rates, "2026-12-04", "2027-01-13"), c(28, 6) * c(12, 12), 1e-12); // renewed on 1 January at the rate of the last auction
+  near(M.cetes(rates, "2026-11-20", "2026-11-30"), c(10, 6), 1e-12); // before the first known auction, its rate
+  assert.equal(M.cetes(rates, "2026-12-14", "2026-12-14"), 1);
+  const dias = [{ d: "2026-12-04", inv: 600, ef: 400, total: 1000, fx: 20, sp: 100 }, { d: "2026-12-07", inv: 600, ef: 900, total: 1500, fx: 20, sp: 105, ap: 500 }, { d: "2026-12-14", inv: 640, ef: 900, total: 1540, fx: 21, sp: 110 }];
+  const v = M.versus(dias, rates, [["2026-12-04", 9], ["2026-12-08", 1.1], ["2026-12-15", 9]], 5), div = 1 + 1.1 / 110; // only the dividend of the period, bought at the next close on record
+  assert.deepEqual([v.from, v.to, v.n, v.put, v.w], ["2026-12-04", "2026-12-14", 6, 1500, 0.6]);
+  near(v.me, 1540 + 5 - 1500, 1e-9); // the deposit is not a gain
+  near(v.spy, (1000 * ((110 * 21) / (100 * 20)) + 500 * ((110 * 21) / (105 * 20))) * div - 1500, 1e-9);
+  near(v.cetes, 1000 * c(10, 6) + 500 * c(7, 6) - 1500, 1e-9);
+  near(v.mix, 0.6 * v.spy + 0.4 * v.cetes, 1e-9);
+  const same = M.versus([{ ...dias[0] }, { ...dias[2], inv: 600 * ((110 * 21) / 2000), ef: 400 * c(10, 6), total: 600 * ((110 * 21) / 2000) + 400 * c(10, 6) }], rates);
+  near(same.me, same.mix, 1e-9); // an account that holds the mix ties with it
+  assert.equal(M.versus(dias.slice(0, 1), rates), null);
+  assert.equal(M.versus(dias, []), null);
+  assert.equal(M.versus([dias[0], { ...dias[1], sp: undefined }, dias[2]], rates), null); // a deposit on a day without price
+  // what the account earned and its total does not show yet
+  const divs = [{ state: "pagado", ex: "2026-12-08", mxn: 10 }, { state: "pendiente", ex: "2026-12-09", mxn: 7 }, { state: "incluido", ex: "2026-12-08", mxn: 3 }, { state: "anunciado", ex: "2026-12-20", mxn: 4 }, { state: "pagado", ex: "2026-12-02", mxn: 6, guess: true }, { state: "pendiente", ex: "2026-12-15", mxn: 8 }];
+  const own = M.unseen(dias, rates, { efe: "2026-12-07" }, divs);
+  assert.equal(own.dividends, 17); near(own.interest, 900 * (c(7, 6) - 1), 1e-9); // since the cash was typed
+  near(M.unseen(dias, rates, { efe: "2026-11-01" }, []).interest, 900 * (c(10, 6) - 1), 1e-9); // never before the first close
+  assert.equal(M.unseen(dias, rates, { efe: "2026-12-20" }, []).interest, 0);
+  const docs = { cierres: { dias }, fuentes: { cetes: rates }, dividendos: { d: { SPY: [["2026-12-08", { yahoo: 1.1 }, null]] } }, cartera: { efe: "2026-12-07" } }, b = M.beside(docs, divs);
+  near(b.me, 1540 + own.interest + 17 - 1500, 1e-9); near(b.spy, v.spy, 1e-9); assert.equal(b.dividends, 17);
+  assert.equal(M.beside({ ...docs, fuentes: {} }, divs), null); assert.equal(M.beside({}, []), null);
+});
+
 test("alarms: splits and an account that does not match the previous close", () => {
   const pf = { posiciones: [{ k: "MSFT", n: "Microsoft", q: 10, c: 19000, g: "Tecnología" }], efectivo: 1000 }, fx = 19, prior = { d: "2026-12-21", total: 10 * 100 * fx + 1000 };
   const v = M.value(pf, QUOTES, fx, DAY);
@@ -122,6 +151,14 @@ test("alarms: splits and an account that does not match the previous close", () 
 test("typed amounts, with a decimal point or a decimal comma", () => {
   for (const [s, v] of [["5,800.50", 5800.5], ["$5800.5", 5800.5], ["5800,50", 5800.5], ["5.800,50", 5800.5], ["5,800", 5800], ["1,234,567", 1234567], ["1,5", 1.5], ["0,125", 0.125], [" 75 404.76 MXN", 75404.76], ["3", 3], ["3.", 3], [".5", 0.5], ["0", 0]]) assert.equal(M.typed(s), v, s);
   for (const s of ["", "   ", "abc", "-5", "5,800,50", "12,34,567", "1.2.3", "5..2", null, undefined]) assert.equal(M.typed(s), null, String(s));
+});
+
+test("a change of cash: interest and dividends are not a deposit, and deposits are round figures", () => {
+  const f = (change, own = 500) => M.deposit(change, own, 170);
+  assert.deepEqual([f(255), f(500), f(660), f(0), f(-100)], [0, 0, 0, 0, 0]);
+  assert.deepEqual([f(5255), f(-4745), f(10500), f(1200), f(20000)], [5000, -5000, 10000, 1000, 20000]);
+  assert.deepEqual([f(3700, 0), f(-3700, 0), f(1234, 0), f(-261, 0)], [3700, -3700, 1250, -250]); // 20 pesos off is still round
+  assert.equal(f(1277, 0), 1277);
 });
 
 test("registering purchases and sales: average cost, cash and errors", () => {
@@ -161,6 +198,12 @@ test("simulator: expected return, quantiles, costs and comparison", () => {
   const alone = sim.alone(["GLD", "SPY", "META", "SPY"]), spy = alone.find((a) => a.k === "SPY");
   assert.deepEqual(alone.map((a) => a.k).sort(), ["GLD", "SPY"]); assert.ok(alone[0].worst <= alone[1].worst);
   near(spy.worst * 10, s.worst, 1e-9); near(spy.best * 10, s.best, 1e-9); near(spy.loss, s.loss);
+  // chance between the account and the index: none for the index itself, both sides otherwise, growing with the root of time
+  assert.deepEqual(sim.apart({ SPY: 500 }, 20).map((v) => Math.round(v * 1e6) / 1e6 + 0), [0, 0]);
+  const [lo, hi] = sim.apart({ GLD: 1000 }, 20), far = sim.apart({ GLD: 1000 }, 80); // here gold does the opposite of the index
+  assert.ok(lo < -100 && hi > 100); near(far[0], 2 * lo, 1e-9); near(far[1], 2 * hi, 1e-9);
+  const gap = Array.from(sim.returns("GLD", true), (g, i) => 1000 * (g - sim.returns("SPY", true)[i])).sort((a, b) => a - b);
+  near(lo, M.quantile(gap, 0.05), 1e-9); near(hi, M.quantile(gap, 0.95), 1e-9);
   const val = { rows: [{ k: "SPY", v: 1000, c: 800 }], cash: 500 };
   const plan = M.applyMoves(val, [{ de: "SPY", a: "GLD", m: 400 }, { de: "EF", a: "SPY", m: 9999 }]);
   const net = 400 * (1 - M.FEE), fees = 400 * M.FEE + net * M.FEE + 500 * M.FEE;
@@ -323,6 +366,37 @@ def fake(fn, uni, syms, since, mine=None, extra=None):
 sync.other_sources = fake
 r = sync.history_check(s, {"KO": {x: (100.0, 100.0) for x in days}}, {"KO": {}})
 assert (r["n"], r["malos"], r["ajustes"], r["lista"][0][:2]) == (12, 1, 1, ["KO", "2026-01-05"]), r
+print("ok")
+`;
+  assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");
+});
+
+test("sync.py: the Cetes auctions and what each close keeps to compare the account with the market", () => {
+  const code = `
+import sys
+from datetime import date
+sys.path.insert(0, "apps/mesa")
+import sync
+cell = lambda name, vals: f"<tr><td>Observaciones de {name}</td><td>10/12/2026</td><td>17/12/2026</td><td>24/12/2026</td>" + "".join(f"<td>{v}</td>" for v in vals) + "</tr>"
+page = "<script>Mostrar elementos de Cetes a 28 días 9.99</script><a>Mostrar elementos de Cetes a 28 d&iacute;as</a>" + cell("Plazo en días", ["28 <i>.00000</i>"] * 3) + cell("Tasa de rendimiento 3/", ["6.20 <i>000</i>", "N/E", "6.35 <i>000</i>"]) + "<a>Mostrar elementos de Cetes a 91 días</a>" + cell("Tasa de rendimiento 3/", ["7.01 000"] * 3)
+assert sync.auctions(page, [["2026-11-26", 6.19], ["2026-12-10", 6.5]]) == [["2026-11-26", 6.19], ["2026-12-03", 6.2], ["2026-12-10", 6.2], ["2026-12-24", 6.35]]
+for bad in ("<p>otra tabla</p>", page.replace("<td>24/12/2026</td>", "", 2).replace("N/E", "6.21 000")):
+    try:
+        sync.auctions(bad)
+        raise SystemExit("una tabla distinta debe fallar")
+    except ValueError:
+        pass
+days = ["2026-12-21", "2026-12-22", "2026-12-23"]
+done = {d: dict(d=d, total=1.0) for d in days} | {"2026-12-24": dict(d="2026-12-24", total=1.0, sp=7.0, ap=99.0)}
+spy = {date(2026, 12, 21): (700.0, 1), date(2026, 12, 23): (702.12344, 1), date(2026, 12, 24): (703.0, 1)}
+ops = [dict(t="2026-12-23T21:30:00Z", ap=-50.0), dict(t="2026-12-22T21:00:00Z", ap=10.0), dict(t="2026-12-22T20:59:00Z", ap=5.5), dict(t="2026-12-20T01:00:00Z"), dict(t="2026-12-19T01:00:00Z", ap=3.0)]
+sync.beside_market(done, spy, ops)
+# after the bell it belongs to the next close; Saturday's goes to Monday; a price already saved stays; an undone deposit goes away
+assert [(r.get("sp"), r.get("ap")) for r in done.values()] == [(700.0, 3.0), (None, 15.5), (702.1234, None), (7.0, -50.0)], done
+full = [dict(t="2026-12-23T15:00:00Z")] * 40
+done["2026-12-21"]["ap"], done["2026-12-24"]["ap"] = 3.0, 1.0
+sync.beside_market(done, spy, full)
+assert [r.get("ap") for r in done.values()] == [3.0, 15.5, None, None], done  # what a full log has forgotten is kept
 print("ok")
 `;
   assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");

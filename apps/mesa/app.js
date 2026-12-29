@@ -202,6 +202,7 @@ function compute() {
   S.val = S.docs.cartera ? M.value(S.docs.cartera, S.quotes, S.fxPrev, mk.day, trades, cuts) : null;
   S.day = (S.val && M.atClose(S.docs.cartera, S.quotes, S.fxPrev, mk, trades, cuts, S.docs.cierres?.dias)) ?? S.val; // the session's result; S.val is the account now
   S.divs = S.val ? M.dividends(S.docs.dividendos, S.docs.cartera, S.docs.operaciones?.items, now, S.val.fx) : [];
+  S.vs = S.val ? M.beside(S.docs, S.divs) : null;
   S.agenda = { items: [...(S.docs.agenda?.items ?? []), ...M.dividendDates(S.divs, now)] };
   S.gap = prior && M.sessionsBetween(prior.d, mk.day) === 1 ? M.mismatch(S.val, prior, S.docs.operaciones?.items) : null;
   S.amounts = {};
@@ -627,6 +628,28 @@ function portfolio() {
   draw("grupos", gs.map((g) => h`<div><span>${g.n}</span><i style="width:${((g.w / gs[0].w) * 100).toFixed(1)}%"></i><span>${M.pct(g.w, 0, false)}</span></div>`));
 }
 
+/** The account beside the same money in the market, since its first saved close. */
+function rival() {
+  const c = S.vs, sim = c && S.val.rows.length ? simFor("20") : null;
+  $("rivalB").hidden = !c;
+  if (!c) return;
+  const gap = c.me - c.mix, share = Math.round(c.w * 100), day = (d) => M.shortDate(d, d.slice(0, 4) !== c.to.slice(0, 4)), far = sim?.apart(S.amounts, c.n), out = far && (gap < far[0] || gap > far[1]);
+  const rows = [["Tu cuenta", "acciones y efectivo", c.me], ["Tu misma mezcla", `${share}% en el S&P 500 y ${100 - share}% en Cetes`, c.mix], ["Todo en el S&P 500", "en pesos y con dividendos", c.spy], ["Todo en Cetes", "a 28 días, renovados", c.cetes]];
+  const lo = Math.min(0, ...rows.map((r) => r[2])), hi = Math.max(0, ...rows.map((r) => r[2])), wide = hi - lo || 1, zero = (-lo / wide) * 100;
+  const bar = (x) => h`<span class="track" style="--cero:${zero.toFixed(1)}%"><i class="${x < 0 ? "neg" : ""}" style="${x < 0 ? "right" : "left"}:calc(${(x < 0 ? 100 - zero : zero).toFixed(1)}% + 1px);width:calc(${((Math.abs(x) / wide) * 100).toFixed(1)}% - 1px)"></i></span>`;
+  // years until an advantage of 5 points a year stands out of chance: its sum grows with time, chance with the square root of time
+  const years = far ? ((far[1] - far[0]) / 2 / S.val.inv / 0.05) ** 2 * (252 / c.n) : 0;
+  draw("rival", h`<p><b>${Math.abs(gap) < 0.0005 * c.put ? "Vas igual" : gap > 0 ? "Sí" : "No"}, del ${day(c.from)} al ${day(c.to)}.</b> Tu cuenta quedó ${cash$(Math.abs(gap))} ${gap < 0 ? "abajo" : "arriba"} de tu misma mezcla puesta en el mercado.</p>
+    <div class="vs">${rows.map(([n, t, x]) => h`<div><div class="row"><span><b>${n}</b><small>${t}</small></span><span class="n ${tone(Math.round(x))}">${cash$(x, true)}<small>${M.pct(x / c.put, 2)}</small></span></div>${bar(x)}</div>`)}</div>
+    <p style="margin-top:16px">Contra todo en el S&P 500 vas ${cash$(c.me - c.spy, true)}: ${cash$(c.mix - c.spy, true)} por tener una parte en efectivo y ${cash$(gap, true)} por tus posiciones.</p>
+    ${far ? h`<p>Por puro azar, en ${c.n} ${c.n > 1 ? "días" : "día"} de bolsa esa última parte queda entre ${cash$(far[0], true)} y ${cash$(far[1], true)} en 9 de cada 10 casos (estimación). La tuya ${out ? "está fuera: el azar solo da algo así 1 de cada 10 veces o menos" : "cabe ahí: todavía no dice si eliges mejor o peor que el índice"}.</p>` : ""}
+    ${fold("rivalComo", "Cómo se calcula", h`<ul class="small" style="padding:0 0 12px 20px;display:grid;gap:8px">
+      <li>Compara el primer cierre guardado de tu cuenta con el último. Lo que depositas o retiras entra en las cuatro el mismo día.</li>
+      <li>A tu cuenta le sumo ${cash$(c.interest)} de intereses de tu efectivo, a la tasa de Cetes, y ${cash$(c.dividends)} de dividendos que todavía no están en tu saldo (estimación).</li>
+      <li>El S&P 500 es su fondo SPY. Cetes usa la tasa de cada subasta de Banxico; la última, ${M.num(S.docs.fuentes.cetes.at(-1)[1], 2)}%. Las tres alternativas van sin comisiones ni impuestos.</li>
+      ${far ? h`<li>Una ventaja real de 5 puntos al año tarda unos ${M.num(Math.max(1, years))} años en distinguirse del azar con posiciones como las tuyas.</li>` : ""}</ul>`)}`);
+}
+
 /** What each position risks for the same money. Its size hides it: a small one can be the riskiest. */
 function risks() {
   const v = S.val, sim = v?.rows.length ? simFor("20") : null, list = sim ? sim.alone(Object.keys(S.amounts)) : [];
@@ -692,6 +715,7 @@ function sources() {
     ${row(h`Precios guardados <small>Los de la última revisión, ya confirmados</small>`, t(S.docs.cotiz?.t))}
     ${row(h`Riesgo y simulador <small>Historia desde 2008 y opciones</small>`, t(S.docs.riesgo?.t))}
     ${row(h`Pronósticos de índices`, t(S.docs.pronosticos?.t))}
+    ${doc?.cetes?.length ? row(h`Tasa de Cetes a 28 días <small>Subasta semanal de Banxico</small>`, `${M.num(doc.cetes.at(-1)[1], 2)}%, colocados el ${M.shortDate(doc.cetes.at(-1)[0])}`) : ""}
     ${row(h`Tu cartera <small>${S.docs.cartera?.origen === "app" ? "Registrada aquí" : `Tomada de ${S.docs.cartera?.origen ?? "–"}`}</small>`, t(S.docs.cartera?.act))}
     ${row(h`Pedidos a la sesión <small>Despiertan a Claude para un análisis completo</small>`, S.err.sesion ? why(SESSION, S.err.sesion) : S.rang ? `Enviado, ${M.ago(S.rang, S.now)}` : S.docs.config?.despertador ? "Listo para usarse" : "Sin configurar", S.err.sesion)}
     ${row(h`Avisos al teléfono <small>Los manda la sesión de Claude</small>`, S.docs.alertas?.items?.[0] ? `Último: ${low(S.docs.alertas.items[0].t)}` : "9:40 AM y 10:40 PM")}</tbody></table>
@@ -708,7 +732,7 @@ const VIEW = {
   pronostico: [odds, gauges, scenarios, record, backtest, forecasts],
   mesa: [asks, meeting, ideas],
   simular: [simulator],
-  cartera: [portfolio, risks, income, reconcile, limits, sources],
+  cartera: [portfolio, rival, risks, income, reconcile, limits, sources],
 };
 
 /** One answer per symbol: an index uses the odds that are logged and scored (Pronóstico tab), the rest the simulator's. */
@@ -823,12 +847,14 @@ Reglas: si no encuentras una causa publicada, escribe "No encontré una causa pu
 
 // ---------- Changing the portfolio ----------
 const ref = (name) => S.db.doc(`data/users/${S.uid}/${name}`);
-async function savePortfolio(next, tipo, txt, op) {
+/** ap: pesos that came in from outside with the change (or out, when negative). They are not a gain, so the comparison with the market
+ * puts them in the alternatives too. */
+async function savePortfolio(next, tipo, txt, op, ap) {
   const prev = S.docs.cartera, ops = S.docs.operaciones ?? { items: [] };
   if (!S.db || !S.uid) throw new Error("Esta vista no puede guardar. Abre la aplicación en claude.ai.");
   if (!S.sure.cartera || !S.sure.operaciones) throw new Error("Todavía confirmo tus datos guardados. Intenta en unos segundos.");
   const today = M.dateIn(Date.now(), M.zone), efe = M.cashDay(prev) ?? today, antes = { posiciones: prev?.posiciones ?? [], efectivo: prev?.efectivo ?? 0, efe };
-  await ref("operaciones").set({ items: [{ t: new Date().toISOString(), tipo, txt, antes, ...(op ? { op } : {}) }, ...ops.items].slice(0, 40) });
+  await ref("operaciones").set({ items: [{ t: new Date().toISOString(), tipo, txt, antes, ...(op ? { op } : {}), ...(ap ? { ap: M.round(ap, 2) } : {}) }, ...ops.items].slice(0, 40) });
   try { await ref("cartera").set({ efe, ...next, act: new Date().toISOString(), origen: "app" }); }
   catch (e) { await ref("operaciones").set({ items: ops.items }).catch(() => {}); throw e; }
 }
@@ -903,7 +929,25 @@ async function submitTrade() {
   } catch (e) { say("opErr", storeError(e)); }
 }
 function cashForm() {
-  sheet("Tu efectivo", h`<form id="efectivoF"><p class="small soft">Suma tu saldo disponible y lo que tengas en reporto o Cetes dentro de GBM.${S.val?.cash && rate() ? ` A la tasa de Cetes, ${rate()}% anual, rinde cerca de ${M.money((S.val.cash * rate()) / 36000)} al día: actualízalo de vez en cuando.` : ""}</p><div class="field"><label for="efM">Efectivo total (MXN)</label><input id="efM" inputmode="decimal" autocomplete="off" value="${S.docs.cartera?.efectivo ?? ""}"></div><p class="err small" id="efErr" role="alert"></p><button class="btn wide" type="submit" style="margin-top:12px">Guardar efectivo</button></form>`);
+  sheet("Tu efectivo", h`<form id="efectivoF"><p class="small soft">Suma tu saldo disponible y lo que tengas en reporto o Cetes dentro de GBM.${S.val?.cash && rate() ? ` A la tasa de Cetes, ${rate()}% anual, rinde cerca de ${M.money((S.val.cash * rate()) / 36000)} al día: actualízalo de vez en cuando.` : ""} Si compraste o vendiste acciones, usa Registrar compra o venta.</p><div class="field"><label for="efM">Efectivo total (MXN)</label><input id="efM" inputmode="decimal" autocomplete="off" value="${S.docs.cartera?.efectivo ?? ""}"></div><div class="field" id="efCambio" hidden><label for="efD" id="efDl"></label><input id="efD" inputmode="decimal" autocomplete="off"><p class="small soft" id="efDt" style="margin-top:8px"></p></div><p class="err small" id="efErr" role="alert"></p><button class="btn wide" type="submit" style="margin-top:12px">Guardar efectivo</button></form>`);
+}
+/** What changed in the cash and how much of it came from outside, once the interest and the dividends since it was last typed are out. */
+function moved(m) {
+  const c = S.docs.cartera, d = m - (c?.efectivo ?? 0), from = M.cashDay(c), r = rate();
+  const own = (c?.efectivo && from && r ? (c.efectivo * r * Math.max(0, (S.now - Date.parse(`${from}T12:00:00Z`)) / M.DAY)) / 36000 : 0) + S.divs.filter((x) => x.state === "pagado").reduce((a, x) => a + (x.mxn ?? 0), 0);
+  return { d, guess: M.deposit(d, own, Math.max(100, 0.001 * (S.val?.total ?? 0))) };
+}
+function cashHint() {
+  const m = parse($("efM").value), x = m === null ? null : moved(m), box = $("efCambio"), el = $("efD");
+  box.hidden = !S.docs.cartera || !x || Math.abs(x.d) < 0.5;
+  say("efErr", "");
+  if (box.hidden) return null;
+  if (!el.dataset.typed) el.value = Math.abs(x.guess);
+  const out = x.d < 0, t = parse(el.value), ap = t === null ? null : out ? -t : t;
+  say("efDl", `De ese cambio, ${out ? "retiraste" : "depositaste"} (MXN)`);
+  const rest = ap === null ? 0 : x.d - ap, what = `cuentan como ${rest > 0 ? "intereses y dividendos" : "comisiones o cargos"}`;
+  say("efDt", ap === null ? "Escribe 0 si no metiste ni sacaste dinero." : [ap && `Tu ${out ? "retiro" : "depósito"} no cuenta como ${out ? "pérdida" : "ganancia"}.`, Math.abs(rest) >= 0.5 && `${ap ? "Los otros" : "Los"} ${M.money(rest, true)} ${what}.`].filter(Boolean).join(" "));
+  return ap;
 }
 function fixForm(k) {
   const p = S.docs.cartera.posiciones.find((x) => x.k === k);
@@ -945,6 +989,7 @@ function context() {
     riesgo_un_mes: s ? { vence: sim.due, prob_perder: +s.loss.toFixed(2), en_medio: r(s.median), uno_de_20_peor: r(s.p5), uno_de_20_mejor: r(s.p95), promedio_5pct_peor: r(s.worst), promedio_5pct_mejor: r(s.best) } : null,
     aporte_de_cada_posicion_al_5pct_peor_y_mejor_de_la_cuenta: sim ? Object.fromEntries(Object.entries(sim.tails(S.amounts, v.cash)).map(([k, t]) => [k, [r(t.worst), r(t.best)]])) : null,
     cada_posicion_sola_en_un_mes_por_cada_100_pesos: sim ? Object.fromEntries(sim.alone(Object.keys(S.amounts)).map((x) => [x.k, { prob_perder: +x.loss.toFixed(2), en_medio: +x.median.toFixed(1), uno_de_20_peor: r(x.p5), uno_de_20_mejor: r(x.p95), promedio_5pct_peor: r(x.worst), promedio_5pct_mejor: r(x.best) }])) : null,
+    contra_el_mercado_en_pesos: S.vs ? { desde: S.vs.from, hasta: S.vs.to, dias_de_bolsa: S.vs.n, dinero_puesto: r(S.vs.put), tu_cuenta: r(S.vs.me), misma_mezcla_en_sp500_y_cetes: r(S.vs.mix), parte_en_sp500_de_esa_mezcla_pct: Math.round(S.vs.w * 100), todo_en_sp500: r(S.vs.spy), todo_en_cetes: r(S.vs.cetes), diferencia_por_puro_azar_en_9_de_10_casos: sim && v.rows.length ? sim.apart(S.amounts, S.vs.n).map(r) : null } : null,
     indices: (S.docs.pronosticos?.indices ?? []).map((x) => ({ indice: x.n, vence: x.vence, base: x.base, prob_abajo: x.p["0"].p, prob_cae_5: x.p["-5"].p, prob_cae_10: x.p["-10"].p, prob_sube_5: x.p["5"].p, prob_sube_10: x.p["10"].p })),
     fechas: M.upcoming(S.agenda, S.now, 24 * 35).slice(0, 14).map((e) => `${M.when(e, S.now)}: ${e.n}${e.conf === false ? " (estimada)" : ""}`),
     junta: S.docs.mesa ? { fecha: S.docs.mesa.t, resumen: S.docs.mesa.resumen, a_favor_de_caida: S.docs.mesa.baja?.map((p) => p.x), a_favor_de_subida: S.docs.mesa.sube?.map((p) => p.x), que_la_cambiaria: S.docs.mesa.invalida?.map((p) => p.x) } : null,
@@ -1079,6 +1124,8 @@ document.addEventListener("input", (e) => {
   if (id === "mvR") amountFromRange();
   else if (id === "mvM") { const have = available($("mvDe").value), m = parse(e.target.value); $("mvR").value = have > 0 && m !== null ? Math.min(100, (m / have) * 100) : 0; moveHint(); }
   else if (id === "gbm") reconcile();
+  else if (id === "efM") cashHint();
+  else if (id === "efD") { e.target.dataset.typed = "1"; cashHint(); }
   else if (e.target.closest("#opera")) tradeHint();
   else if (id === "q") store.set("borrador", e.target.value);
 });
@@ -1114,12 +1161,15 @@ document.addEventListener("submit", async (e) => {
   else if (f.id === "efectivoF") {
     const m = parse($("efM").value);
     if (m === null) return say("efErr", unclear("efM") ? BADNUM : "Escribe un importe en pesos.");
-    once(f, async () => { try { await savePortfolio({ ...(S.docs.cartera ?? empty), efectivo: m, efe: M.dateIn(Date.now(), M.zone) }, "efectivo", `Efectivo: ${M.money(m, false, 2)}`); closeSheet(); toast("Efectivo guardado.", ["deshacer", "Deshacer"]); } catch (x) { say("efErr", storeError(x)); } });
+    const ap = cashHint();
+    if (!$("efCambio").hidden && ap === null) return say("efErr", unclear("efD") ? BADNUM : "Escribe cuánto depositaste o retiraste; 0 si nada.");
+    once(f, async () => { try { await savePortfolio({ ...(S.docs.cartera ?? empty), efectivo: m, efe: M.dateIn(Date.now(), M.zone) }, "efectivo", `Efectivo: ${M.money(m, false, 2)}${ap ? `, con ${ap > 0 ? "depósito" : "retiro"} de ${M.money(Math.abs(ap), false, 2)}` : ""}`, null, ap); closeSheet(); toast("Efectivo guardado.", ["deshacer", "Deshacer"]); } catch (x) { say("efErr", storeError(x)); } });
   } else if (f.id === "corrige") {
     const q = parse($("coQ").value), c = parse($("coC").value), k = f.dataset.k;
     if (q === null || c === null) return say("coErr", unclear("coQ", "coC") ? BADNUM : "Escribe los títulos y el costo.");
     const next = { ...S.docs.cartera, posiciones: S.docs.cartera.posiciones.map((p) => (p.k === k ? { ...p, q, c } : p)).filter((p) => p.q > 0) };
-    once(f, async () => { try { await savePortfolio(next, "corrección", `Corrección de ${short(k)}: ${q} títulos, costo ${M.money(c, false, 2)}`); closeSheet(); toast("Corrección guardada.", ["deshacer", "Deshacer"]); } catch (x) { say("coErr", storeError(x)); } });
+    const now = S.val?.rows.find((r) => r.k === k), ap = now?.q > 0 ? (q - now.q) * (now.v / now.q) : 0; // units that were always there, or never, are not a gain or a loss
+    once(f, async () => { try { await savePortfolio(next, "corrección", `Corrección de ${short(k)}: ${q} títulos, costo ${M.money(c, false, 2)}`, null, ap); closeSheet(); toast("Corrección guardada.", ["deshacer", "Deshacer"]); } catch (x) { say("coErr", storeError(x)); } });
   } else if (f.id === "limitesF") {
     const u = { ...M.LIMITS, ...(S.docs.config?.umbrales ?? {}) }, v = (id) => parse($(id).value);
     const next = { cuenta: v("uCuenta"), posicion: v("uPosicion"), sox: v("uSox"), usd: v("uUsd"), vix: v("uVix"), niveles: u.niveles.map((l, i) => ({ ...l, v: v(`nv${i}`) })).filter((l) => l.v > 0) };

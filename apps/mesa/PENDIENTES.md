@@ -5,21 +5,23 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Por hacer
 
-1. **¿Le gano al mercado?** Comparar la cuenta, desde su primer cierre guardado, con tres alternativas en pesos: S&P 500, Cetes y
-   mitad y mitad. Con los depósitos y retiros descontados.
-2. **Sobreprecio en México.** Avisar cuando el precio del SIC se aleje más de 1.5% del de Nueva York convertido a pesos: ahí conviene
+1. **Sobreprecio en México.** Avisar cuando el precio del SIC se aleje más de 1.5% del de Nueva York convertido a pesos: ahí conviene
    mirar el precio antes de operar.
-3. **Cierre fiscal.** Ganancias y pérdidas realizadas del año, y el impuesto estimado, a partir de las operaciones registradas.
-4. **Reportes con dos consensos.** En la ficha de cada emisora: fecha, utilidad esperada según dos fuentes, y movimiento que pagan las
+2. **Cierre fiscal.** Ganancias y pérdidas realizadas del año, y el impuesto estimado, a partir de las operaciones registradas.
+3. **Reportes con dos consensos.** En la ficha de cada emisora: fecha, utilidad esperada según dos fuentes, y movimiento que pagan las
    opciones contra el promedio de sus reportes.
-5. **Impuesto de los dividendos.** Retención de cada país y lo que queda neto en pesos, con la regla del SAT y la de cada país.
-6. **Volatilidad de opciones con dos fuentes.** Hoy sale solo de Nasdaq.
-7. **Simulador con 2000–2002.** Hoy empieza en 2008; agregar esa caída para las claves que tienen historia.
-8. **Calibración.** Al calificar los pronósticos del 31 de diciembre y del 7 de enero, revisar si el tramo de 40–60% sigue saliendo más
+4. **Impuesto de los dividendos.** Retención de cada país y lo que queda neto en pesos, con la regla del SAT y la de cada país.
+5. **Volatilidad de opciones con dos fuentes.** Hoy sale solo de Nasdaq.
+6. **Simulador con 2000–2002.** Hoy empieza en 2008; agregar esa caída para las claves que tienen historia.
+7. **Calibración.** Al calificar los pronósticos del 31 de diciembre y del 7 de enero, revisar si el tramo de 40–60% sigue saliendo más
    veces de lo dicho.
 
 ## Hecho
 
+- 2026-12-28: **¿le gano al mercado?** en Cartera: la cuenta desde su primer cierre guardado, junto al mismo dinero en el S&P 500, en
+  Cetes y en la misma mezcla que tenía de acciones y efectivo, que separa lo que aportan las posiciones de lo que aporta el efectivo.
+  Dice también cuánto se separan por puro azar. Al anotar el efectivo, la aplicación distingue un depósito de los intereses. La tasa de
+  Cetes ya no se escribe a mano: sale de la tabla de subastas de Banxico.
 - 2026-12-27: **riesgo por cada $100** de cada posición sola, en Cartera y en las respuestas rápidas, que decían no tener ese dato.
   Probado hacia atrás con 58 claves desde 2011: el rango se cumple y el orden también (el tercio con más riesgo dicho perdió 23% en el
   promedio de su 5% peor, lo mismo que decía).

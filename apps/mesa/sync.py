@@ -21,7 +21,7 @@ closes are compared with Nasdaq, the Mexican exchange, the Treasury and the cent
 decides. --z also compares ten years of history. `NO COINCIDEN` lines need a third source: look it up in a connector
 and pass it with --extra, e.g. {"eodhd": {"KO": {"2026-12-22": 93.28}}}.
 """
-import argparse, base64, bisect, json, math, os, random, re, struct, subprocess, sys, time, urllib.parse, urllib.request
+import argparse, base64, bisect, html, json, math, os, random, re, struct, subprocess, sys, time, urllib.parse, urllib.request
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from multiprocessing import get_context
@@ -38,6 +38,10 @@ HOLIDAYS = {date.fromisoformat(x) for x in (
     "2027-01-01 2027-01-18 2027-02-15 2027-03-26 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 2027-12-24 "
     "2028-01-17 2028-02-21 2028-04-14 2028-05-29 2028-06-19 2028-07-04 2028-09-04 2028-11-23 2028-12-25").split()}
 EARLY = {date.fromisoformat(x) for x in "2026-11-27 2026-12-24 2027-11-26 2028-07-03 2028-11-24".split()}
+
+
+FIRST_CETES = {"2026-12-03": 6.20}  # auction of 1 December, older than the first table that was read
+CETES_URL = "https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=22&accion=consultarCuadro&idCuadro=CF107&locale=es"
 
 
 def session(d):
@@ -61,10 +65,10 @@ def quant(xs, p):
     return xs[lo] + (xs[min(lo + 1, len(xs) - 1)] - xs[lo]) * (k - lo)
 
 
-def get(url, tries=3):
+def get(url, tries=3, read=json.load):
     for k in range(tries):
         try:
-            return json.load(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=40))
+            return read(urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=40))
         except Exception as e:
             err = e
             time.sleep(1 + k)
@@ -98,6 +102,39 @@ def holdings_on(d, pf, ops):
             break
         cur = o["antes"]
     return cur
+
+
+def beside_market(done, spy, ops):
+    """Adds to each saved close what the app needs to compare the account with the market: `sp`, the S&P 500 fund in dollars, and `ap`,
+    the pesos that came in or out of the account by that close, as the app wrote them in its change log."""
+    days, moved = sorted(date.fromisoformat(d) for d in done), {}
+    for o in ops:
+        d = next((d for d in days if close_utc(d) >= datetime.fromisoformat(o["t"].replace("Z", "+00:00"))), None)
+        if d and o.get("ap"):
+            moved[d] = round(moved.get(d, 0) + o["ap"], 2)
+    since = ops[-1]["t"][:10] if len(ops) >= 40 else ""  # a full log has lost older changes: their days keep what was saved
+    for d in days:
+        r = done[d.isoformat()]
+        if d in spy:
+            r.setdefault("sp", round(spy[d][0], 4))
+        if d.isoformat() > since:
+            r.pop("ap", None)
+            if moved.get(d):
+                r["ap"] = moved[d]
+
+
+def auctions(text, saved=()):
+    """28-day Cetes, [[settlement date, % a year], ...]: Banxico's table shows the last three weekly auctions, what was saved before is kept."""
+    t = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?s)<(script|style).*?</\1>", "", text))))
+    block = t.partition("Mostrar elementos de Cetes a 28 días")[2].partition("Mostrar elementos de Cetes a 91")[0]
+    m = re.search(r"Observaciones de Tasa de rendimiento 3/ ((?:\d\d/\d\d/\d{4} )+)((?:\d+\.\d\d(?: ?\d{3})? |N/E )+)", block)
+    if not m:
+        raise ValueError("la tabla de subastas cambió de forma")
+    days, rates = m[1].split(), re.findall(r"\d+\.\d\d|N/E", m[2])
+    if len(days) != len(rates):
+        raise ValueError(f"{len(days)} fechas y {len(rates)} tasas")
+    new = {f"{d[6:]}-{d[3:5]}-{d[:2]}": float(r) for d, r in zip(days, rates) if r != "N/E" and 1 < float(r) < 40}
+    return [[d, r] for d, r in sorted({**FIRST_CETES, **dict(saved), **new}.items())]
 
 
 def fx_closes():
@@ -615,7 +652,7 @@ def main():
     ap.add_argument("--z", action="store_true")
     ap.add_argument("--sin-opciones", action="store_true")
     ap.add_argument("--iv", help="reuse an options file written by an earlier run")
-    ap.add_argument("--cetes", type=float, default=6.35, help="28-day Cetes, last auction (Tuesdays); 6.35 is that of 2026-12-22")
+    ap.add_argument("--cetes", type=float, help="28-day Cetes; by default, the last auction in Banxico's table")
     ap.add_argument("--prima", type=float, default=4.5)
     ap.add_argument("--extra", help="closes from a connector, to settle a NO COINCIDEN")
     ap.add_argument("--dividendos", help="the dividendos document already saved: its sources and payment dates are kept")
@@ -632,6 +669,12 @@ def main():
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     known = json.load(open(a.fuentes)) if a.fuentes else {}
     src = Sources(uni, out, json.load(open(a.extra)) if a.extra else None, known.get("q"))
+    cetes = known.get("cetes") or []
+    try:
+        cetes = auctions(get(CETES_URL, 2, lambda r: r.read().decode("utf8", "replace")), cetes)
+    except Exception as e:
+        print("Banxico no dio la subasta de Cetes:", str(e)[:120], file=sys.stderr)
+    a.cetes = a.cetes or (cetes[-1][1] if cetes else sys.exit("Falta la tasa de Cetes: pásala con --cetes"))
     m = Model(uni, cache, a.cetes, a.prima, src)
     today = m.cal[-1]
     due = {str(h): add_sessions(today, h) for h in (20, 125)}
@@ -681,7 +724,7 @@ def main():
     save("series", dict(t=now, fechas=[d.isoformat() for d in days], s=ser))
     fxc, fxnow = src.fxc, src.fxnow
     past = history_check(src, m.raw, uni) if a.z else known.get("historia")
-    save("fuentes", src.document(now, past))
+    save("fuentes", src.document(now, past) | dict(cetes=cetes))
     q = {}
     for s in uni:
         if s in m.raw:
@@ -713,6 +756,7 @@ def main():
             else:
                 sure = sum(src.agreed(p["k"], d) > 1 for p in held["posiciones"])
                 done[d.isoformat()] = dict(d=d.isoformat(), inv=round(tot, 2), ef=held["efectivo"], total=round(tot + held["efectivo"], 2), fx=round(fxc[d], 4), f=[sure, len(held["posiciones"])])
+        beside_market(done, m.raw["SPY"], ops)
         save("cierres", dict(t=now, dias=[done[d] for d in sorted(done)][-400:]))
         worth = {}
         for p in pf["posiciones"]:
@@ -731,7 +775,7 @@ def main():
     last = max((max(x) for x in src.q.values() if x), default="ninguno")
     two = sum(len(x[max(x)]["ok"]) > 1 for x in src.q.values() if x)
     print(f"fuentes: {two} de {len(src.q)} últimos cierres ({last}) confirmados por dos o más" + (f" | fallaron {src.fallas}" if src.fallas else "")
-          + (f" | historia: {past['n']:,} cierres de 10 años comparados, {past['malos']} distintos" if past else ""))
+          + (f" | historia: {past['n']:,} cierres de 10 años comparados, {past['malos']} distintos" if past else "") + f" | Cetes {a.cetes:g}%" + (f", colocados el {cetes[-1][0]}" if cetes else ""))
     print(f"listo en {time.time() - t0:.0f} s | base {today} | vencen {due['20']} y {due['125']} | opciones {sum(1 for v in iv.values() if v)} simbolos | sin historia {miss or 'ninguna'} | sin datos {m.missing or 'ninguno'}")
 
 
