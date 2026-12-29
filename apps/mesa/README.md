@@ -106,13 +106,13 @@ notification to the phone, the alert written in the chat, the `ArtifactData` bat
 not approved after a restart, nothing was saved: send the same batch again.
 
 **EODHD** (allowed since 23 December 2026, as long as it answers) confirms the same afternoon what the Fed publishes a day later, and
-Korea, which has nobody else. One call per symbol to `get_historical_stock_prices` with `start_date` three days ago: `^GSPC` is
-GSPC.INDX, `^VIX` VIX.INDX, `^VIX3M` VIX3M.INDX, `^VXN` VXN.INDX (a day late), `^KS11` KS11.INDX, `000660.KS` 000660.KO, `005930.KS`
+SK Hynix and Samsung, which have nobody else. One call per symbol to `get_historical_stock_prices` with `start_date` three days ago: `^GSPC` is
+GSPC.INDX, `^VIX` VIX.INDX, `^VIX3M` VIX3M.INDX, `^VXN` VXN.INDX (a day late), `000660.KS` 000660.KO, `005930.KS`
 005930.KO. The free plan gives 20 calls a day, from 4 PM Pacific. Write them as `{"eodhd": {SYMBOL: {DATE: close}}}`, run `sync.py`
 again with `--extra` and update `mercado/fuentes`.
 - Use the daily closes only. Its live price is a copy of Yahoo's, down to the hour and the rounding, so it confirms nothing. The daily
-  close is its own: on 6 February 2026 Yahoo had the VIX at 20.37, and EODHD at 17.76, like Cboe. A close with four decimals that is
-  Yahoo's rounding of two (5153.6602 for 5153.66) is a copy too: leave it out.
+  close is its own: on 6 February 2026 Yahoo had the VIX at 20.37, and EODHD at 17.76, like Cboe. The Kospi (KS11.INDX) is not: it comes
+  from Yahoo, in 32 bits (5139.0898 for 5139.09). `closes.mjs` leaves out any symbol with such a close; confirm the Kospi in the press.
 - `get_historical_dividends` brings the payment dates of New York's shares. Add them to `mercado/dividendos` under `eodhd`. For Brazil it
   seems to give the amount after that country's withholding.
 

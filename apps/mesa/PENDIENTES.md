@@ -18,6 +18,7 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Hecho
 
+- 2026-12-28: el Kospi ya no cuenta como confirmado por EODHD, que lo copia de Yahoo. Contaba desde el 23 de diciembre.
 - 2026-12-28: **¿le gano al mercado?** en Cartera: la cuenta desde su primer cierre guardado, junto al mismo dinero en el S&P 500, en
   Cetes y en la misma mezcla que tenía de acciones y efectivo, que separa lo que aportan las posiciones de lo que aporta el efectivo.
   Dice también cuánto se separan por puro azar. Al anotar el efectivo, la aplicación distingue un depósito de los intereses. La tasa de

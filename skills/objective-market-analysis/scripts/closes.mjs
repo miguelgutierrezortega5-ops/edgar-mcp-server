@@ -18,7 +18,8 @@
  *   bmv      .MX symbols: the closing price that the Mexican exchange publishes, for the latest session.
  * --extra adds closes found elsewhere (a connector, a page, an earlier run): {"eodhd": {"KO": {"2026-12-22": 93.28}}}. What a
  * source answers now replaces what --extra says of it on the same day.
- * EODHD's daily closes are its own; its live price is a copy of Yahoo's and confirms nothing.
+ * EODHD's daily closes are its own, except those of some indices (the Kospi), which it takes from Yahoo and are left out (independent);
+ * its live price is a copy of Yahoo's too and confirms nothing.
  * Do not add sources whose rules or servers refuse automatic reading: Stooq, CNBC, Cboe, Naver, Google News.
  *
  * The central banks fix the dollar at other hours of the day, so each is compared with the market price of its own hour (h).
@@ -200,6 +201,13 @@ const SOURCES = {
   },
 };
 
+/** A connector's closes without the symbols that it copies from Yahoo: those arrive as Yahoo's 32-bit version of a figure with two
+ * decimals (5139.0898 for 5139.09). One such close gives the whole symbol away. */
+export function independent(all) {
+  const copied = (p) => { const r = Math.round(p * 100) / 100; return p !== r && Math.abs(Math.fround(r) - p) < 6e-5; };
+  return Object.fromEntries(Object.entries(all).filter(([, days]) => !Object.values(days).some(copied)));
+}
+
 /** Joins the sources by symbol and date. Nasdaq's history repeats the close of the day before or after now and then: a price
  * that is alone and equal to its neighbour is not counted. */
 export function join(px, hours = {}) {
@@ -229,6 +237,7 @@ export async function closes(list, { since, extra = {}, yahoo = true } = {}) {
   for (const up of ["../../../dist", "../../../../dist"]) { try { ({ httpGet } = await import(pathToFileURL(path.resolve(here, up, "services/http.js")).href)); break; } catch { /* try the next location */ } }
   if (!httpGet) throw new Error("dist/ not found: run npm run build in the repo first.");
   const from = since ?? iso(Date.now() - 14 * DAY), get = (host, p, as = "json") => httpGet(host, p, { as }), px = { ...extra }, fallas = {}, hours = {}, pages = {};
+  if (px.eodhd) px.eodhd = independent(px.eodhd);
   const add = (name, got) => { px[name] = { ...px[name] }; for (const [k, days] of Object.entries(got)) px[name][k] = { ...px[name][k], ...days }; }; // over what --extra brought
   // The official sites answer in a few seconds or, when they are down for maintenance, after three long attempts: do not wait for those.
   const patience = Date.now() - Date.parse(from) > 60 * DAY ? 120e3 : 20e3;

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { test } from "node:test";
 
-import { closeDate, closingHour, instant, join, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
+import { closeDate, closingHour, independent, instant, join, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
 import { cut, expected, quoted } from "../skills/objective-market-analysis/scripts/dividends.mjs";
 
 await import("../apps/mesa/engine.js");
@@ -275,6 +275,12 @@ test("several sources: the majority decides, the official series rules volatilit
   assert.deepEqual(settle("MXN=X", s, { banxico: 19.9646, bce: 20.0241 }), { c: 19.9534, ok: ["yahoo", "banxico", "bce"], no: [] });
   assert.deepEqual(settle("MXN=X", s, { banxico: 19.9646, bce: 19.8 }).no, ["bce"]);
   assert.deepEqual(settle("MXN=X", { fed: 19.5 }), { c: 19.5, ok: ["fed"], no: [] });
+});
+
+test("several sources: a connector's close that is a copy of Yahoo's confirms nothing", () => {
+  const own = { "^VIX": { "2026-12-24": 14.82 }, KO: { "2026-12-24": 94.075 }, "005930.KS": { "2026-12-24": 183700 } };
+  assert.deepEqual(independent({ ...own, "^KS11": { "2026-12-24": 5246.4302, "2026-12-28": 5139.09 } }), own); // 5246.43 in 32 bits
+  assert.deepEqual(independent({ X: { a: 5139.0898 }, Y: { a: 5139.0891 } }), { Y: { a: 5139.0891 } });
 });
 
 test("several sources: dates, repeated closes and gaps", () => {
