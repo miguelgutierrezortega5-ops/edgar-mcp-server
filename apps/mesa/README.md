@@ -15,6 +15,7 @@ task ids live in the app's own database. To find the app from any session, list 
 | `universo.json` | Symbols the app knows: Google ticker, Mexican (SIC) ticker, sector, proxies for short histories |
 | `hoja.py` | Writes the CSV that becomes the live price sheet (GOOGLEFINANCE formulas) in Google Drive |
 | `sync.py` | Computes risk, index odds, track record, series and closes, and compares every price between sources; run by the analysis session |
+| `mexico.py` | Measures how far New York's shares trade in Mexico from their New York price, and how often. Once a month |
 | `entorno.mjs` | Gathers market gauges, headlines and official filings, each with its source and date |
 | `titulares.mjs` | The news feeds, the words that tie a headline to a symbol, and what is left out |
 | `resumen.mjs` | Prints the account, risk, scenarios and alerts from the same documents and engine as the page |
@@ -25,6 +26,10 @@ task ids live in the app's own database. To find the app from any session, list 
   while the market is open. US prices have no delay, Mexico 20 minutes, Cboe indices about 15.
 - **Second live source:** FMP's free plan, for the few companies it covers, the S&P 500, the VIX and the dollar, every 20 minutes
   at most, and the same share's price in Mexico (SIC) converted to dollars.
+- **What an order in Mexico should cost:** New York's live price times the dollar. The person types the price that GBM shows and the page
+  says how far it is, what that is in pesos, and how unusual: `mexico.py` measured 37,000 trades of October to December 2026 against New
+  York in the same five minutes, and 19 of 20 were within 0.55% (1.2% in the first half hour). There is no alarm on Mexico's last trade:
+  it comes 20 minutes late, and 86 of 100 gaps above 1.5% seen that way were New York's own movement.
 - **No price rests on Yahoo alone.** `sync.py` compares each close (through the skill's `closes.mjs`) with Nasdaq, the Mexican
   exchange, the Treasury, Banco de México, the ECB and the Fed; the page adds Google and FMP. The majority decides. Each symbol's
   sheet lists who said what, and Cartera sums it up. The dollar and Cboe's indices come from official series, because Yahoo's
@@ -75,6 +80,7 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 | `mercado/fuentes` | `sync.py` | `q: {SYMBOL: [[date, close, {source: price}, {source: market price at that source's hour}?], the day before]}`, `historia` (the ten-year comparison), `cetes: [[settlement date, % a year], ...]`, `fallas` |
 | `mercado/dividendos` | `sync.py` | `d: {SYMBOL: [[ex-date, {source: dollars per share}, payment date or null, note?], ...]}`, `sig: {SYMBOL: [estimated ex-date, dollars or null]}`. A session may add the payment date or a `sec` amount from the company's own notice: later runs keep it |
 | `mercado/termometro`, `titulares` | `entorno.mjs` | Gauges with value, percentile, source and date; headlines and SEC filings by symbol |
+| `mercado/sic` | `mexico.py` | `desde, hasta, dias`; `todas` and `apertura`: `[trades, median gap, gap that 19 of 20 stay under, share above 1.5%]`; `k: {SYMBOL: [days with trades, the same four]}` |
 | `mercado/noticias` | session | `items: [{t, x: text in Spanish, k?: symbols, m: [{n: outlet, u: link}]}]`. Only facts with two outlets or an official source |
 | `mercado/agenda` | session | `items: [{t: ISO instant or f: date, n, nota?, k?: symbol(s), conf?: false}]` |
 | `mercado/ideas` | session | Cheap-stock filter: `titulo, nota, vence, filas[]` |
@@ -139,7 +145,8 @@ the older ones. Check a new rate in a second source before quoting it. `--cetes`
 When the person sends a newer portfolio in the chat, add to `operaciones` the entry that the app would have written, with its `antes` and
 its `ap` (the new total minus the old one at the same prices, minus interest and dividends): without it a deposit would look like a gain.
 
-`sync.py` accepts the files exactly as `ArtifactData` saves them. Add `--z` once a month to renew the simulator's
+`sync.py` accepts the files exactly as `ArtifactData` saves them. Once a month run `mexico.py --salida $D/sal` and write
+`mercado/sic`. Add `--z` once a month to renew the simulator's
 history and the ten-year comparison between sources, and publish `z20.json` and `z125.json` again next to the page. The page itself is published with the
 `Artifact` tool: `index.html` plus `engine.js`, `app.js`, `universo.json` and the two history files; leave
 `capabilities` out to keep the declared ones.

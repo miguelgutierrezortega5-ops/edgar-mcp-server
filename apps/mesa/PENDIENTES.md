@@ -5,19 +5,23 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Por hacer
 
-1. **Sobreprecio en México.** Avisar cuando el precio del SIC se aleje más de 1.5% del de Nueva York convertido a pesos: ahí conviene
-   mirar el precio antes de operar.
-2. **Cierre fiscal.** Ganancias y pérdidas realizadas del año, y el impuesto estimado, a partir de las operaciones registradas.
-3. **Reportes con dos consensos.** En la ficha de cada emisora: fecha, utilidad esperada según dos fuentes, y movimiento que pagan las
+1. **Cierre fiscal.** Ganancias y pérdidas realizadas del año, y el impuesto estimado, a partir de las operaciones registradas.
+2. **Reportes con dos consensos.** En la ficha de cada emisora: fecha, utilidad esperada según dos fuentes, y movimiento que pagan las
    opciones contra el promedio de sus reportes.
-4. **Impuesto de los dividendos.** Retención de cada país y lo que queda neto en pesos, con la regla del SAT y la de cada país.
-5. **Volatilidad de opciones con dos fuentes.** Hoy sale solo de Nasdaq.
-6. **Simulador con 2000–2002.** Hoy empieza en 2008; agregar esa caída para las claves que tienen historia.
-7. **Calibración.** Al calificar los pronósticos del 31 de diciembre y del 7 de enero, revisar si el tramo de 40–60% sigue saliendo más
+3. **Impuesto de los dividendos.** Retención de cada país y lo que queda neto en pesos, con la regla del SAT y la de cada país.
+4. **Volatilidad de opciones con dos fuentes.** Hoy sale solo de Nasdaq.
+5. **Simulador con 2000–2002.** Hoy empieza en 2008; agregar esa caída para las claves que tienen historia.
+6. **Calibración.** Al calificar los pronósticos del 31 de diciembre y del 7 de enero, revisar si el tramo de 40–60% sigue saliendo más
    veces de lo dicho.
+7. **Costo de operar en México en el simulador.** Hoy resta la comisión. `mercado/sic` ya tiene la separación de cada emisora contra
+   Nueva York, que en las que se operan poco pesa más que la comisión.
 
 ## Hecho
 
+- 2026-12-30: **precio en México**, en la ficha de cada emisora y en el simulador: lo que vale Nueva York en pesos y una casilla para
+  comparar el precio que muestra GBM. La idea era una alerta cuando la última operación de México se alejara más de 1.5%. Al probarla con
+  dos meses de operaciones, 86 de cada 100 avisos eran solo el retraso de 20 minutos, así que no se hizo. Al registrar una operación, la
+  referencia ya no es la última de México, que en algunas emisoras tiene días.
 - 2026-12-30: noticias por emisora. Los canales generales traen las últimas 10 a 30 notas de todo el mercado, y entre una lectura y otra se
   perdieron varias de una sola empresa y de los precios de la memoria. Ahora se lee también el canal de Seeking Alpha de cada emisora, que
   guarda semanas, y dos más de The Wall Street Journal. TrendForce, Yahoo y Google Noticias prohíben la lectura automática: no se usan.

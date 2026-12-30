@@ -343,6 +343,42 @@ test("who confirms a price: the session's sources, Google's close or previous cl
   assert.deepEqual(M.liveProof("KO", { ...q, sicT: at("2026-12-22T19:00:00Z") }, {}, 19.95), []);
 });
 
+test("the price that GBM shows, next to New York's in pesos", () => {
+  const every = [37000, 0.0011, 0.0055, 0.0063], calm = [3500, 0.0009, 0.0038, 0], wild = [64, 0.0067, 0.0449, 0.2344], rare = [18, 0.0018, 0.0317, 0.0556];
+  const level = (price, own) => { const x = M.offer(price, 1000, own, every); return [x.level, x.mine]; };
+  assert.deepEqual([level(1003, calm), level(1005, calm), level(1005, rare), level(1006, rare)], [["normal", true], ["alto", true], ["normal", false], ["alto", false]]); // 18 trades measure nothing: all of them do
+  assert.deepEqual([level(991, wild), level(1016, wild), level(984, calm), level(1101, calm), level(660, calm)], [["normal", true], ["raro", true], ["raro", true], ["error", true], ["error", true]]);
+  const x = M.offer(1021, 1000, calm, every);
+  near(x.gap, 0.021); near(x.each, 21);
+  assert.deepEqual([x.p95, x.over, M.offer(979, 1000, calm, every).each], [0.0038, 0, -21]);
+  assert.deepEqual([M.offer(0, 1000), M.offer(null, 1000), M.offer(1000, 0), M.offer(1000, undefined)], [null, null, null, null]);
+  const bare = M.offer(1010, 1000); // before the measure is loaded nothing is called usual
+  assert.deepEqual([bare.p95, bare.over, bare.level], [null, null, "normal"]);
+});
+
+test("mexico.py: each trade against New York's price and the dollar of the same minutes", () => {
+  const code = `
+import sys
+from datetime import datetime, timezone
+sys.path.insert(0, "apps/mesa")
+import mexico as m
+at = lambda d, h: int(datetime.fromisoformat(f"2026-12-{d}T{h}+00:00").timestamp())
+days = (14, 15, 16)
+ny = [(at(d, h), p) for d in days for h, p in (("14:30", 100.0), ("14:35", 101.0), ("16:00", 102.0), ("16:20", 110.0))]
+fx = [(at(d, h), 20.0) for d in days for h in ("14:25", "15:50", "16:20")]
+mx = [(at(14, "14:35"), 2020.0 * 1.03), (at(14, "16:00"), 2040.0 * 1.001), (at(15, "16:05"), 2040.0 * 0.998), (at(15, "13:00"), 2000.0)]
+g = m.gaps(mx, ny, fx)
+assert [(t, round(x, 6), first) for t, x, first in g] == [(at(14, "14:35"), 0.03, True), (at(14, "16:00"), 0.001, False), (at(15, "16:05"), -0.002, False)], g  # before New York opens there is nothing to compare with
+assert m.gaps([(at(14, "16:00"), 2040.0)], [(at(14, "14:30"), 100.0)], fx) == []  # New York's price is too old
+doc = m.document({"A": mx, "B": [(at(16, "16:00"), 2040.0), (at(11, "16:00"), 1.0)], "C": []}, {"A": ny, "B": ny, "C": ny}, fx, "now")
+assert (doc["desde"], doc["hasta"], doc["dias"]) == ("2026-12-14", "2026-12-16", 3), doc  # the 11th is before the first day that all of them have
+assert doc["k"] == {"A": [2, 3, 0.002, 0.03, 0.3333], "B": [1, 1, 0.0, 0.0, 0.0], "C": [0, 0, None, None, None]}, doc["k"]
+assert doc["todas"][0] == 4 and doc["apertura"] == [1, 0.03, 0.03, 1.0], doc
+print("ok")
+`;
+  assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");
+});
+
 test("headlines: the news of one symbol, without opinions nor stories about everybody", () => {
   const now = at("2026-12-30T22:00:00Z"), uni = JSON.parse(fs.readFileSync(new URL("../apps/mesa/universo.json", import.meta.url), "utf8")).simbolos, named = matchers(uni);
   const item = (title, guid, when, tags) => `<item><title>${title}</title><link>https://seekingalpha.com/symbol/MU/news?source=feed</link><guid isPermaLink="false">https://seekingalpha.com/${guid}</guid><pubDate>${when}</pubDate>${"<sa:stock><sa:symbol>X</sa:symbol></sa:stock>".repeat(tags)}</item>`;

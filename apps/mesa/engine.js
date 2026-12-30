@@ -226,6 +226,15 @@ globalThis.Mesa = (() => {
     return out;
   }
 
+  /** A price seen in Mexico next to New York's in pesos (ref). own, every: what mexico.py measured for that share and for all of them,
+   * [trades, median gap, gap that 19 of 20 stay under, share above 1.5%]; a share with few trades is measured with all of them.
+   * Mexico's last trade comes late and says nothing of now: the price must be one that the person sees at that moment. */
+  function offer(price, ref, own, every) {
+    if (!(price > 0) || !(ref > 0)) return null;
+    const gap = price / ref - 1, s = own?.[0] >= 60 ? own : every, size = Math.abs(gap);
+    return { gap, each: price - ref, p95: s?.[2] ?? null, over: s?.[3] ?? null, mine: s === own, level: size > 0.1 ? "error" : size > 0.015 ? "raro" : s?.[2] && size > s[2] ? "alto" : "normal" };
+  }
+
   /** Price problems worth telling the person. `check` = {KEY: {p, t}} from the second source; `saved` = last session's quotes;
    * `proof` = evidence(k, ...). */
   function doubt(k, q, check, saved, proof) {
@@ -629,6 +638,6 @@ globalThis.Mesa = (() => {
     return h < 36 ? `hace ${h} h` : `hace ${Math.round(h / 24)} días`;
   }
 
-  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, payout, cutsOn, asTraded, heldOn, cashDay, dividends, dividendDates, liveProof, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, atClose, mismatch, cetes, unseen, versus, beside, groups, trade, typed, round, deposit, quantile, mean, Sim, applyMoves, compareMoves,
+  return { DAY, FX, FEE, NY, MX, PT, LIMITS, SOURCES, near, evidence, payout, cutsOn, asTraded, heldOn, cashDay, dividends, dividendDates, liveProof, offer, parts, dateIn, instant, isSession, shift, sessionsBetween, market, csv, readSheet, readSaved, merge, doubt, isUsd, value, atClose, mismatch, cetes, unseen, versus, beside, groups, trade, typed, round, deposit, quantile, mean, Sim, applyMoves, compareMoves,
     standing, share, bands, attention, upcoming, stop, num, money, pct, prob, outOf, weekday, shortDate, clock, when, cap, ago, get zone() { return zone; }, set zone(z) { zone = z; } };
 })();

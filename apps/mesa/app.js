@@ -605,10 +605,11 @@ function checklist(c, sim) {
   const p = c.plan, total = Object.values(p.amounts).reduce((x, y) => x + y, 0) + p.cash;
   const share = (am, t) => Object.entries(am).filter(([k]) => isTech(k)).reduce((s, [, v]) => s + v, 0) / t;
   const big = Object.entries(p.amounts).sort((a, b) => b[1] - a[1])[0], ev = M.upcoming(S.docs.agenda, S.now).filter((e) => (e.t ? M.dateIn(Date.parse(e.t), M.NY) : e.f) <= sim.due && (!e.k || about(e).some((k) => p.amounts[k] || S.amounts[k])));
-  const old = S.mk.open && S.val.newest && S.now - S.val.newest > 5 * 60e3;
+  const old = S.mk.open && S.val.newest && S.now - S.val.newest > 5 * 60e3, here = [...new Set(S.moves.flatMap((m) => [m.de, m.a]))].filter((k) => reference(k)), few = here.filter((k) => tradesHere(k)?.few);
   draw("antes", h`<h2>Antes de mover dinero de verdad</h2><ul class="list">
     <li><b>Comisión: ${cash$(p.cost)}</b><br><span class="small soft">0.29% por operación (0.25% más IVA). Ya está restada arriba.</span></li>
     <li><b>Impuesto: ${p.tax > 0 ? `hasta ${cash$(p.tax)}` : "sin ganancia que pagar"}</b><br><span class="small soft">${p.tax > 0 ? `Estimación: 10% de la ganancia de lo vendido (${cash$(p.gain, true)}), menos tus pérdidas del año. No está restado arriba.` : p.gain < -0.5 ? `Lo vendido lleva ${cash$(p.gain, true)}: esa pérdida compensa ganancias del mismo año.` : "No vendes nada con ganancia."}</span></li>
+    ${here.length ? h`<li><b>Precio en México: compáralo con Nueva York en pesos</b><br><span class="small soft">${here.length > 4 ? `Son ${here.length} emisoras: toca cada una en Cartera para comparar el precio que te muestra GBM.` : `${here.map((k) => `${short(k)}, ${M.money(reference(k).p, false, 2)}`).join("; ")} por título.`}${few.length ? ` Se operan poco aquí: ${few.map((k) => `${short(k)}, ${tradesHere(k).days} de los últimos ${tradesHere(k).of} días`).join("; ")}.` : ""}</span>${(here.length > 4 ? few : here).map((k) => h`<br><button class="txt small" type="button" data-do="pos" data-k="${k}">Comparar ${short(k)}</button>`)}</li>` : ""}
     <li><b>Concentración: tecnología e IA pasan de ${M.pct(share(S.amounts, S.val.total), 0, false)} a ${M.pct(share(p.amounts, total), 0, false)} de tu cuenta</b><br><span class="small soft">${big ? `Tu posición más grande sería ${nameOf(big[0])}, con ${M.pct(big[1] / total, 0, false)}.` : "Quedarías todo en efectivo."}</span></li>
     <li><b>${ev.length ? `${ev.length} fechas antes del ${M.shortDate(sim.due)}` : "Sin fechas registradas en el plazo"}</b><br><span class="small soft">${ev.slice(0, 5).map((e) => `${M.when(e, S.now)}: ${M.stop(e.n)}`).join(" ")}</span></li>
     <li><b>${old ? "Los precios están atrasados: actualiza antes de decidir" : S.mk.open && S.mk.mxOff ? "La bolsa mexicana no opera hoy" : S.mk.open ? "La bolsa está abierta" : "La bolsa está cerrada"}</b><br><span class="small soft">El SIC opera con el horario de Nueva York y cierra en los feriados de México. Con la bolsa cerrada, tu orden espera a la apertura y el precio puede ser otro.</span></li>
@@ -712,6 +713,7 @@ function sources() {
     ${row(h`Confirmación en vivo <small>FMP y el precio en México (SIC)</small>`, said.length ? h`${said.map((x) => h`${x}<br>`)}` : S.err.fmp ? why(FMP, S.err.fmp) : "Sin precios de la misma hora para comparar")}
     ${doc ? row(h`Cierre del ${M.shortDate(days.at(-1) ?? doc.t.slice(0, 10))} <small>Bolsas, bancos centrales y proveedores</small>`, `${two} de ${all.length} precios con dos o más fuentes que coinciden${against.length ? `; en ${against.length} alguna no coincide` : ""}`, against.some(([, e]) => e.n < 2)) : ""}
     ${hist ? row(h`Historia de 10 años <small>Yahoo contra Nasdaq y la Reserva Federal</small>`, `${M.num(hist.n)} cierres comparados, ${hist.malos} distintos`) : ""}
+    ${S.docs.sic?.todas?.[0] ? row(h`Precio en México <small>Operaciones de ${S.docs.sic.dias} días contra Nueva York en los mismos cinco minutos</small>`, `${M.num(S.docs.sic.todas[0])}, hasta el ${M.shortDate(S.docs.sic.hasta)}`) : ""}
     ${row(h`Precios guardados <small>Los de la última revisión, ya confirmados</small>`, t(S.docs.cotiz?.t))}
     ${row(h`Riesgo y simulador <small>Historia desde 2008 y opciones</small>`, t(S.docs.riesgo?.t))}
     ${row(h`Pronósticos de índices`, t(S.docs.pronosticos?.t))}
@@ -753,6 +755,39 @@ function proofs(k) {
     ${live.map((x) => row(x.src, x.p, x.gap, x.ok, `${M.clock(x.t)}, contra el precio de Google${x.src === "sic" ? " y ya en dólares" : ""}`))}
     ${(e?.list ?? []).map((x) => row(x.src, x.p, x.p / (x.at ?? e.c) - 1, x.ok, x.at ? `a otra hora, cuando el mercado daba ${M.num(x.at, dec(x.at))}` : null))}</tbody></table>
     ${before && Object.keys(before[2]).length > 1 ? h`<p class="small soft" style="margin-top:8px">El del ${M.shortDate(before[0])} (${M.num(before[1], 2)}) sí lo confirman ${Object.keys(before[2]).map((x) => M.SOURCES[x] ?? x).join(" y ")}.</p>` : ""}</div>`;
+}
+/** New York's price in pesos, what an order in Mexico is measured against. With the market closed, the share and the dollar of the close. */
+function reference(k) {
+  const q = S.quotes[k], fx = (S.mk.open ? S.val : S.day)?.fx;
+  return S.uni[k]?.sic && q?.p > 0 && fx > 0 ? { p: q.p * fx, t: q.t, fx } : null;
+}
+/** How a share trades in Mexico, as mexico.py measured it: {days, of, usual}. */
+function tradesHere(k) {
+  const s = S.docs.sic, x = s?.k?.[k];
+  return s ? { days: x?.[1] ? x[0] : null, of: s.dias, own: x?.slice(1), few: x?.[1] > 0 && x[0] < 0.8 * s.dias } : null;
+}
+const ASK = "Escribe el precio antes de operar y lo comparo con Nueva York en este momento.";
+/** The same share in Mexico, with a box for the price that GBM shows at that moment. */
+function mexico(k) {
+  const ref = reference(k), q = S.quotes[k], x = tradesHere(k), s = S.docs.sic, at0 = (t) => M.when({ t: new Date(t ?? S.now).toISOString() }, S.now);
+  if (!ref) return "";
+  const mine = x?.own?.[0] >= 60, p = (v) => `${(Math.ceil(v * 1000 - 1e-9) / 10).toFixed(1)}%`; // "a menos de": rounded up
+  return h`<div><h3>Precio en México</h3><table style="margin-top:8px"><tbody>
+    <tr><td>Nueva York en pesos <small>${at0(ref.t)}, dólar en ${M.num(ref.fx, 2)}</small></td><td>${M.money(ref.p, false, 2)}</td></tr>
+    ${q.sic > 0 && q.sicT ? h`<tr><td>Última operación en México <small>${at0(q.sicT)}; con ella te valúa GBM</small></td><td>${M.money(q.sic, false, 2)}</td></tr>` : ""}</tbody></table>
+    <form id="precio" data-k="${k}" style="margin-top:14px"><div class="two" style="align-items:end"><div><label for="pxM">Precio que ves en GBM</label><input id="pxM" inputmode="decimal" autocomplete="off" placeholder="En pesos"></div><div><label for="pxN">Títulos, si quieres</label><input id="pxN" inputmode="decimal" autocomplete="off"></div></div><p class="small" id="pxTxt" role="status" style="margin-top:10px">${ASK}</p></form>
+    ${x ? h`<p class="small soft" style="margin-top:8px">${x.days === x.of ? "Se opera en México todos los días. " : x.days ? `Hubo operaciones en México en ${x.days} de los últimos ${x.of} días de bolsa. ` : ""}${mine ? "" : "En todo el SIC, "}19 de cada 20 operaciones quedaron a menos de ${p((mine ? x.own : s.todas)[2])} de Nueva York${s.apertura?.[2] ? `; en la primera media hora del día${mine ? ", contando todo el SIC" : ""}, a menos de ${p(s.apertura[2])}` : ""}.</p>` : ""}</div>`;
+}
+function priceHint() {
+  const k = $("precio").dataset.k, ref = reference(k), x = M.offer(parse($("pxM").value), ref?.p, tradesHere(k)?.own, S.docs.sic?.todas), n = parse($("pxN").value);
+  if (!x) return draw("pxTxt", unclear("pxM") ? h`<span class="err">${BADNUM}</span>` : ASK);
+  const up = x.gap > 0, size = Math.abs(x.gap), each = M.money(Math.abs(x.each), false, 2), whose = x.mine ? "de esta emisora en México" : "en México";
+  const old = S.mk.open && ref.t && S.now - ref.t > 5 * 60e3 ? ` Mi precio de Nueva York es de ${M.ago(ref.t, S.now)}: actualiza antes de comparar.` : S.mk.open ? "" : " La bolsa está cerrada: comparo con su último precio.";
+  if (size < 0.0005) return draw("pxTxt", h`<b>Es casi igual al de Nueva York.</b>${old}`);
+  const often = x.over === null ? "" : x.over >= 0.01 ? ` Pasa de 1.5% en ${Math.round(x.over * 100)} de cada 100 operaciones ${whose}.` : x.over > 0 ? ` Pasa de 1.5% en ${Math.max(1, Math.round(x.over * 1000))} de cada 1,000 operaciones ${whose}.` : ` En ${S.docs.sic.dias} días de bolsa no vi ninguna operación ${whose} a más de 1.5%.`;
+  const usual = { normal: x.p95 === null ? "." : ", dentro de lo usual.", alto: `, más que 19 de cada 20 operaciones ${whose}.`, raro: `.${often}`, error: ". Revisa que sea la misma emisora y que el precio esté en pesos." }[x.level];
+  const money = x.level === "error" ? "" : ` Son ${each} por título: ${up ? "los paga de más quien compra y los recibe quien vende" : "los ahorra quien compra y los deja de recibir quien vende"}.${n > 0 ? ` Por ${M.num(n, Number.isInteger(n) ? 0 : 4)} ${n === 1 ? "título" : "títulos"}, ${M.money(Math.abs(x.each) * n, false, 2)}.` : ""}`;
+  draw("pxTxt", h`<b class="${x.level === "raro" || x.level === "error" ? "loss" : ""}">Está ${M.pct(size, size < 0.01 ? 2 : 1, false)} ${up ? "arriba" : "abajo"} de Nueva York</b>${usual}${money}${old}`);
 }
 /** Last dividends of a symbol and the next one. */
 function payouts(k) {
@@ -803,8 +838,8 @@ async function detail(k) {
       ${r.div ? h`<tr><td>Dividendo por cobrar <small>${M.num(r.div.usd, 2)} dólares por título que el precio ya no incluye</small></td><td class="gain">${cash$(r.div.mxn, true)}<small>con él, ${M.pct(r.div.pct, 2)} ${dayWord()}</small></td></tr>` : ""}
       <tr><td>Costo promedio</td><td>${cash$(r.q ? r.c / r.q : 0, false, 2)}<small>por título, en pesos</small></td></tr>
       <tr><td>Ganancia <small>sin dividendos</small></td><td class="${tone(r.gain)}">${cash$(r.gain, true)}<small>${M.pct(r.gainPct)}</small></td></tr>
-      ${q?.sic > 0 ? h`<tr><td>Precio en el SIC <small>${M.when({ t: new Date(q.sicT ?? S.now).toISOString() }, S.now)}</small></td><td>${M.money(q.sic, false, 2)}<small>Nueva York equivale a ${M.money(q.p * (usd ? S.val.fx : 1), false, 2)}</small></td></tr>` : ""}
       ${tail ? h`<tr><td>En el 5% peor de tu mes</td><td class="${tone(tail.worst)}">${cash$(tail.worst, true)}</td></tr><tr><td>En el 5% mejor de tu mes</td><td class="${tone(tail.best)}">${cash$(tail.best, true)}</td></tr>` : ""}</tbody></table></div>` : ""}
+    ${mexico(k)}
     ${outlook(k, "20") ? h`<div><h3>Qué tan probable es</h3><table style="margin-top:8px"><thead><tr><th>Plazo</th><th>Termina abajo</th><th>1 de cada 20: este o peor</th><th>1 de cada 20: este o mejor</th></tr></thead><tbody>${risk("20")}${risk("125")}</tbody></table><p class="small soft">${outlook(k, "20").base ? `Estimación desde ${M.num(outlook(k, "20").base, 0)}, la misma de la pestaña Pronóstico.` : `Estimación con la misma ganancia esperada para todas las acciones.${usd ? " Es el precio en dólares: en pesos también cuenta el tipo de cambio." : ""}`}</p></div>` : ""}
     ${proofs(k)}
     ${payouts(k)}
@@ -905,9 +940,9 @@ function tradeOp() {
   return { tipo, k, n: S.uni[k]?.n ?? k, g: S.uni[k]?.gr ?? "Otros", q: parse($("opQ").value), mxn: parse($("opM").value), f: $("opF").value || S.mk.day };
 }
 function tradeHint() {
-  const op = tradeOp(), q = S.quotes[op.k], f = M.isUsd(op.k) ? S.val?.fx : 1, px = q?.sic > 0 ? q.sic : q?.p > 0 && f ? q.p * f : null;
+  const op = tradeOp(), q = S.quotes[op.k], f = M.isUsd(op.k) ? S.val?.fx : 1, ref = reference(op.k), px = ref?.p ?? (q?.p > 0 && f ? q.p * f : q?.sic > 0 ? q.sic : null); // Mexico's last trade can be days old
   $("opOtra").hidden = $("opK").value !== "otra";
-  say("opSug", px ? `Precio de referencia: ${M.money(px, false, 2)} por título${op.q ? `, ${M.money(op.q * px * (op.tipo === "compra" ? 1 + M.FEE : 1 - M.FEE), false, 2)} por ${op.q} con comisión` : ""}.` : op.k ? "Sin precio en vivo: la sesión la agrega a la hoja en su próxima revisión." : "");
+  say("opSug", px ? `${ref ? "Nueva York equivale a" : "Precio de referencia:"} ${M.money(px, false, 2)} por título${op.q ? `, ${M.money(op.q * px * (op.tipo === "compra" ? 1 + M.FEE : 1 - M.FEE), false, 2)} por ${op.q} con comisión` : ""}.` : op.k ? "Sin precio en vivo: la sesión la agrega a la hoja en su próxima revisión." : "");
   say("opErr", "");
   if (!op.q || !op.mxn || !op.k) return;
   try {
@@ -985,7 +1020,7 @@ function context() {
   return JSON.stringify({
     ahora: `${M.dateIn(S.now, M.zone)} ${M.clock(S.now)}`, bolsa: S.mk.open ? (S.mk.mxOff ? "Nueva York abierta; la mexicana no opera hoy, así que no se puede operar en el SIC" : "abierta") : `cerrada; los cambios son de la sesión del ${S.mk.day}`, precios: S.live ? `en vivo, ${M.clock(v.newest)}` : "guardados por la última sesión",
     cuenta: { total: r(v.total), invertido: r(v.inv), efectivo: r(v.cash), tasa_efectivo_anual_pct: rate(), cambio_sesion: r(S.day.d), cambio_sesion_pct: +(S.day.dPct * 100).toFixed(2), despues_del_cierre_por_el_dolar: r(v.total - S.day.total), dolar: v.fx },
-    posiciones: v.rows.map((x, i) => ({ clave: x.k, nombre: x.n, sector: x.g, valor: r(x.v), peso_pct: +(x.w * 100).toFixed(1), cambio_pct: x.dPct === null ? null : +(x.dPct * 100).toFixed(1), efecto_mxn: r(S.day.rows[i].d), ganancia_mxn: r(x.gain) })),
+    posiciones: v.rows.map((x, i) => ({ clave: x.k, nombre: x.n, sector: x.g, valor: r(x.v), peso_pct: +(x.w * 100).toFixed(1), cambio_pct: x.dPct === null ? null : +(x.dPct * 100).toFixed(1), efecto_mxn: r(S.day.rows[i].d), ganancia_mxn: r(x.gain), nueva_york_en_pesos_por_titulo: reference(x.k) ? +reference(x.k).p.toFixed(2) : undefined, dias_con_operaciones_en_mexico: tradesHere(x.k)?.days ? `${tradesHere(x.k).days} de ${tradesHere(x.k).of}` : undefined })),
     riesgo_un_mes: s ? { vence: sim.due, prob_perder: +s.loss.toFixed(2), en_medio: r(s.median), uno_de_20_peor: r(s.p5), uno_de_20_mejor: r(s.p95), promedio_5pct_peor: r(s.worst), promedio_5pct_mejor: r(s.best) } : null,
     aporte_de_cada_posicion_al_5pct_peor_y_mejor_de_la_cuenta: sim ? Object.fromEntries(Object.entries(sim.tails(S.amounts, v.cash)).map(([k, t]) => [k, [r(t.worst), r(t.best)]])) : null,
     cada_posicion_sola_en_un_mes_por_cada_100_pesos: sim ? Object.fromEntries(sim.alone(Object.keys(S.amounts)).map((x) => [x.k, { prob_perder: +x.loss.toFixed(2), en_medio: +x.median.toFixed(1), uno_de_20_peor: r(x.p5), uno_de_20_mejor: r(x.p95), promedio_5pct_peor: r(x.worst), promedio_5pct_mejor: r(x.best) }])) : null,
@@ -1127,6 +1162,7 @@ document.addEventListener("input", (e) => {
   else if (id === "efM") cashHint();
   else if (id === "efD") { e.target.dataset.typed = "1"; cashHint(); }
   else if (e.target.closest("#opera")) tradeHint();
+  else if (e.target.closest("#precio")) priceHint();
   else if (id === "q") store.set("borrador", e.target.value);
 });
 document.addEventListener("change", (e) => {
@@ -1241,6 +1277,7 @@ async function boot() {
   listen("mesa", db.doc(`${mine}mesa`));
   listen("historial", db.doc("mercado/historial"));
   listen("ideas", db.doc("mercado/ideas"));
+  listen("sic", db.doc("mercado/sic"));
   db.collection(`${mine}buzon/pedidos`).orderBy("t", "desc").limit(20).onSnapshot((s) => { S.asks = s.docs.map((d) => ({ ...d.data(), id: d.id })); update(); }, () => {});
 }
 boot();
