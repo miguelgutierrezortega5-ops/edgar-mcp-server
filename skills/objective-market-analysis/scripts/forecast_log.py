@@ -25,15 +25,53 @@ import argparse
 import json
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
 import urllib.parse
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 UA = "Mozilla/5.0 (objective-market-analysis)"
 CLOSES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "closes.mjs")
+
+
+def session(d):
+    """Whether New York trades on a date, by its exchange's rules (Juneteenth is a holiday since 2022)."""
+    y, m, wd = d.year, d.month, d.weekday()
+    if wd > 4 or (m, wd, (d.day + 6) // 7) in ((1, 0, 3), (2, 0, 3), (9, 0, 1), (11, 3, 4)) or (m, wd) == (5, 0) and d.day > 24:
+        return False
+    for x in (date(y, 1, 1), date(y, 6, 19), date(y, 7, 4), date(y, 12, 25)):  # on a Saturday they move to Friday; on a Sunday, to Monday
+        if d == x + timedelta(days={5: -1, 6: 1}.get(x.weekday(), 0)):
+            return False
+    a, b, c = y % 19, y // 100, y % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    n = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    k = h + n - 7 * ((a + 11 * h + 22 * n) // 451) + 114
+    return d != date(y, k // 31, k % 31 + 1) - timedelta(days=2)  # Good Friday
+
+
+def add_sessions(d, h):
+    """The date h sessions of New York after d."""
+    while h:
+        d += timedelta(days=1)
+        h -= session(d)
+    return d
+
+
+def due(fc):
+    """The date a claim names. It counts New York's sessions for every symbol: currencies trade on its holidays and Mexico has others."""
+    return add_sessions(date.fromisoformat(fc["start_date"]), fc["horizon"]).isoformat()
+
+
+def due_on(days, d, sym):
+    """The date whose close grades a forecast due on d: that one or, where another country's market did not open, its last one before.
+    None while it is not known: a gap in the history of a New York symbol is a missing figure."""
+    if d in days:
+        return d
+    abroad = not re.fullmatch(r"\^?[A-Z][A-Z-]*", sym)
+    return max((x for x in days if x < d), default=None) if abroad and days and max(days) > d else None
 
 
 def closes(sym, start):
@@ -124,30 +162,29 @@ def cmd_add(a):
 
 
 def cmd_resolve(a):
-    rows, due, px = read(a.log), [], {}
+    rows, ready, px = read(a.log), [], {}
     for fc in rows:
-        if "outcome" in fc or (date.today() - date.fromisoformat(fc["start_date"])).days < fc["horizon"]:
+        d = due(fc)
+        if "outcome" in fc or date.today().isoformat() < d:
             continue
         k = (fc["symbol"], fc["start_date"])
         px[k] = px[k] if k in px else closes(*k)
-        after = [(d, c) for d, c in px[k] if d > fc["start_date"]]
-        if len(after) >= fc["horizon"]:
-            due.append((fc, *after[fc["horizon"] - 1]))
-    seen = every_source({fc["symbol"] for fc, _, _ in due}, min(fc["start_date"] for fc, _, _ in due)) if due else {}
+        if px[k] and px[k][-1][0] >= d:
+            ready.append((fc, d))
+    seen = (every_source({fc["symbol"] for fc, _ in ready}, min(fc["start_date"] for fc, _ in ready)) if ready else {}) or {}
     changed = waiting = 0
-    for fc, d, c in due:
-        days = (seen or {}).get(fc["symbol"], {})
-        both = sorted(x for x in {y for y, _ in px[(fc["symbol"], fc["start_date"])]} | set(days) if x > fc["start_date"])
-        if both[fc["horizon"] - 1] != d:  # one provider lacks a session: count with every date that somebody has
-            d = both[fc["horizon"] - 1]
-        x = days.get(d) or {"c": c, "ok": ["yahoo"], "no": []}
-        if len(x["ok"]) < 2 and (x["no"] or (date.today() - date.fromisoformat(d)).days < 7):
+    for fc, d in ready:
+        mine = {x: {"c": c, "ok": ["yahoo"], "no": []} for x, c in px[(fc["symbol"], fc["start_date"])]}
+        days = {x: y for x, y in {**mine, **seen.get(fc["symbol"], {})}.items() if x > fc["start_date"]}
+        on = due_on(days, d, fc["symbol"])
+        x = days.get(on)
+        if not x or len(x["ok"]) < 2 and (x["no"] or (date.today() - date.fromisoformat(on)).days < 7):
             waiting += 1
-            print(f"- #{fc['id']} espera otra fuente ({fc['symbol']}, {d}): {'no coinciden ' + str(x['s']) if x['no'] else 'solo la tiene ' + x['ok'][0]}")
+            print(f"- #{fc['id']} espera " + (f"otra fuente ({fc['symbol']}, {on}): {'no coinciden ' + str(x['s']) if x['no'] else 'solo la tiene ' + x['ok'][0]}" if x else f"el cierre del {d} ({fc['symbol']})"))
             continue
         fc["realized"] = x["c"] / fc["start_price"] - 1
         fc["outcome"] = judge(fc, fc["realized"])
-        fc["resolved"], fc["sources"] = d, x["ok"]
+        fc["resolved"], fc["sources"] = on, x["ok"]
         changed += 1
     write(a.log, rows)
     print(f"Resueltos: {changed}. Pendientes: {sum(1 for r in rows if 'outcome' not in r)}" + (f", {waiting} de ellos en espera de una segunda fuente." if waiting else "."))
@@ -162,20 +199,19 @@ def cmd_verify(a):
         return 1
     two, moved, lone = 0, [], []
     for r in graded:
-        days = seen.get(r["symbol"], {})
-        after = [d for d in sorted(days) if d > r["start_date"]]
-        due = after[r["horizon"] - 1] if len(after) >= r["horizon"] else None
-        x = days.get(due)
+        days = {d: x for d, x in seen.get(r["symbol"], {}).items() if d > r["start_date"]}
+        on = due_on(days, due(r), r["symbol"])
+        x = days.get(on)
         if not x or len(x["ok"]) < 2:
             lone.append(r["id"])
             continue
         two += 1
         now = x["c"] / r["start_price"] - 1
         if abs(now - r["realized"]) > 0.0005:
-            moved.append(f"#{r['id']} {r['symbol']} {due}: {r['realized']:+.4f} → {now:+.4f}" + (f", el resultado cambia de {r['outcome']} a {judge(r, now)}" if judge(r, now) != r["outcome"] else ""))
+            moved.append(f"#{r['id']} {r['symbol']} {on}: {r['realized']:+.4f} → {now:+.4f}" + (f", el resultado cambia de {r['outcome']} a {judge(r, now)}" if judge(r, now) != r["outcome"] else ""))
         r["sources"] = x["ok"]
         if a.write:
-            r["realized"], r["outcome"], r["resolved"] = now, judge(r, now), due
+            r["realized"], r["outcome"], r["resolved"] = now, judge(r, now), on
     print(f"Calificados: {len(graded)}. Con dos o más fuentes que coinciden: {two}. Sin segunda fuente: {lone or 'ninguno'}.")
     print("\n".join(["Diferencias mayores a 0.05 puntos:", *moved]) if moved else "Ningún resultado cambia.")
     if a.write:
@@ -236,7 +272,7 @@ def main():
     ad.add_argument("--kind", choices=["prob", "range"], required=True)
     ad.add_argument("--claim", required=True)
     ad.add_argument("--symbol", required=True)
-    ad.add_argument("--horizon", type=int, required=True, help="días hábiles")
+    ad.add_argument("--horizon", type=int, required=True, help="sesiones de Nueva York, para cualquier símbolo")
     ad.add_argument("--op", choices=["le", "lt", "ge", "gt"])
     ad.add_argument("--threshold", type=float)
     ad.add_argument("--prob", type=float)

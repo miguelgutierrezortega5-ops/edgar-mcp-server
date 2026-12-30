@@ -115,7 +115,8 @@ again with `--extra` and update `mercado/fuentes`.
 - Use the daily closes only. Its live price is a copy of Yahoo's, down to the hour and the rounding, so it confirms nothing. The daily
   close is its own: on 6 February 2026 Yahoo had the VIX at 20.37, and EODHD at 17.76, like Cboe. The Kospi (KS11.INDX) is not: it comes
   from Yahoo, in 32 bits (5139.0898 for 5139.09). `closes.mjs` leaves out any symbol with such a close; confirm the Kospi in the press.
-- When the Mexican exchange's page does not answer, its shares are there too, as SYMBOL.MX.
+- When the Mexican exchange's page does not answer, its shares are there too, as SYMBOL.MX. On some days that is the last trade
+  and not the official price (2 of 5 in December 2026); the one used is Yahoo's quote, which repeats the exchange's.
 - `get_historical_dividends` brings the payment dates of New York's shares. Add them to `mercado/dividendos` under `eodhd`. For Brazil it
   seems to give the amount after that country's withholding.
 
@@ -142,8 +143,8 @@ history and the ten-year comparison between sources, and publish `z20.json` and 
 `Artifact` tool: `index.html` plus `engine.js`, `app.js`, `universo.json` and the two history files; leave
 `capabilities` out to keep the declared ones.
 
-Every December, add the next year's holidays: New York's in `engine.js` (`CLOSED`, `EARLY`) and `sync.py` (`HOLIDAYS`,
-`EARLY`), and in `MX_CLOSED` the days on which only Mexico closes (the exchange's calendar at bmv.com.mx, or the CNBV rules
+Every December, add the next year's holidays: New York's in `engine.js` (`CLOSED`, `EARLY`) and its early closes in `sync.py`
+(`EARLY`; its holidays follow the exchange's rules in `forecast_log.py`), and in `MX_CLOSED` the days on which only Mexico closes (the exchange's calendar at bmv.com.mx, or the CNBV rules
 in the Diario Oficial). On those days nothing trades in the SIC.
 
 ## Agregar una emisora

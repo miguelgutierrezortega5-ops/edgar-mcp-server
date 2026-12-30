@@ -15,7 +15,7 @@
  *   fed      FRED's copies of the official series: ^GSPC, ^NDX, ^IXIC, ^DJI, ^N225, Cboe's ^VIX, ^VXN and ^VIX3M, ^TNX and the
  *            dollar at noon. A day late; the dollar, once a week.
  *   tesoro   ^TNX (US Treasury).   banxico, bce   MXN=X, fixed at noon in Mexico and early in the afternoon in Frankfurt.
- *   bmv      .MX symbols: the closing price that the Mexican exchange publishes, for the latest session.
+ *   bmv      .MX symbols: the closing price that the Mexican exchange publishes, for the latest session. Yahoo's quote repeats it (averaged).
  * --extra adds closes found elsewhere (a connector, a page, an earlier run): {"eodhd": {"KO": {"2026-12-22": 93.28}}}. What a
  * source answers now replaces what --extra says of it on the same day.
  * EODHD's daily closes are its own, except those of some indices (the Kospi), which it takes from Yahoo and are left out (independent);
@@ -100,6 +100,17 @@ export function hoursOf(meta) {
 export function lagging(meta, now) {
   const { end } = hoursOf(meta);
   return end > 0 && now >= end && now < end + 25 * 60 && !(meta.regularMarketTime >= end - 60);
+}
+
+/** Mexico's closing price averages the last ten minutes. Yahoo's quote carries it, after the bell and as the previous close until the
+ * next one, while its daily bars keep the last trade. meta: that of a one-day chart; bars: {date: close}. Returns {date: price}. */
+export function averaged(meta, bars, now) {
+  const day = (t) => iso((t + (meta.gmtoffset ?? 0)) * 1000), d = meta.regularMarketTime ? day(meta.regularMarketTime) : "", { start, end } = hoursOf(meta);
+  const before = Object.keys(bars).filter((x) => x < d).sort().at(-1), over = now >= end ? !lagging(meta, now) : d < day(start), out = {};
+  const keep = (x, p) => { if (p > 0 && (bars[x] ? Math.abs(p / bars[x] - 1) <= tolerance(".MX") : x === d)) out[x] = p; };
+  if (before) keep(before, meta.chartPreviousClose);
+  if (d && over) keep(d, meta.regularMarketPrice);
+  return out;
 }
 
 const clocks = {};
@@ -257,6 +268,9 @@ export async function closes(list, { since, extra = {}, yahoo = true } = {}) {
   await Promise.all(Object.entries(SOURCES).filter(([n]) => yahoo || n !== "yahoo").map(async ([name, read]) => {
     try { add(name, await inTime(name, read(list, from, get, hours, pages))); } catch (e) { fallas[name] = String(e?.message ?? e).replace(/\s+/g, " ").slice(0, 140); }
   }));
+  await each(list.filter(([k]) => k.endsWith(".MX") && px.yahoo?.[k]), 8, async ([k]) => {
+    try { Object.assign(px.yahoo[k], averaged((await get("yahoo", `/v8/finance/chart/${encodeURIComponent(k)}?range=1d&interval=1d`)).chart.result[0].meta, px.yahoo[k], Date.now() / 1000)); } catch { /* its bar stays: the last trade */ }
+  });
   add("nasdaq", sameClose(px, pages));
   let r = join(structuredClone(px), hours);
   const newest = Object.values(px.nasdaq ?? {}).flatMap(Object.keys).sort().at(-1), lacks = ([k]) => isUs(k) && !px.nasdaq?.[k]?.[newest];

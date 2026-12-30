@@ -247,6 +247,7 @@ python3 scripts/forecast_log.py --log calibration/forecasts.jsonl score
 ```
 
 - Log every probability or range you give: `prob` for an event, `range` for an interval. The log is what detects drift toward optimism or pessimism over time.
+- `--horizon` counts New York sessions for every symbol, currencies and other countries' shares included; a date in the claim must be the one it gives.
 - Run `resolve` and `score` at the start of each new market session with the user. `resolve` grades only when two sources agree on
   the close; a forecast it leaves waiting gets a third source, never a guess.
 - When a resolved forecast missed, open the answer with it: "Mi estimación anterior (+4% a +9%) falló: resultado −3.9%."

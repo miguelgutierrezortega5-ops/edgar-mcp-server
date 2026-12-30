@@ -18,6 +18,10 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Hecho
 
+- 2026-12-30: un pronóstico se califica con el cierre de la fecha que dice su texto. Para el dólar y México se contaban sus propias
+  sesiones, y como el dólar también se mueve en Año Nuevo se habría calificado dos días antes. Ninguno de los ya calificados cambia.
+- 2026-12-30: el cierre oficial de México se toma de la cotización de Yahoo, que lo repite, y no de su barra diaria, que trae la última
+  operación. Con la página de la Bolsa caída, un cierre ya confirmado cambió a la mañana siguiente.
 - 2026-12-29: la hora de cierre de Seúl es 15:30 y no las 15:00 que da Yahoo; con esa hora, el arreglo de abajo no cubría a Corea.
 - 2026-12-29: un precio con 20 minutos de retraso ya no pasa por cierre justo después de la campana (pasó con dos acciones de Corea), y lo
   que una fuente dice hoy va antes de lo que se guardó de ella. El cierre de la cuenta es provisional mientras algún precio tenga una sola

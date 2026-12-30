@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { test } from "node:test";
 
-import { closeDate, closingHour, hoursOf, independent, instant, join, lagging, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
+import { averaged, closeDate, closingHour, hoursOf, independent, instant, join, lagging, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
 import { cut, expected, quoted } from "../skills/objective-market-analysis/scripts/dividends.mjs";
 
 await import("../apps/mesa/engine.js");
@@ -288,6 +288,18 @@ test("several sources: right after the bell a delayed quote is not the close yet
   assert.deepEqual([lagging(seoul(1798611600), 1798612860), lagging(seoul(1798612200), 1798612860), lagging(seoul(1798611600), 1798613700)], [true, false, false]);
 });
 
+test("several sources: Mexico's closing price is the one in Yahoo's quote, not that of its daily bar", () => {
+  const t = (d, h) => at(`${d}T${h}:00Z`) / 1000, bars = { "2026-12-23": 50.2, "2026-12-28": 50.5, "2026-12-29": 51 }; // the last trade of each day
+  const meta = (d, h, price, before, session) => ({ gmtoffset: -21600, regularMarketTime: t(d, h), regularMarketPrice: price, chartPreviousClose: before, currentTradingPeriod: { regular: { start: t(session, "14:30"), end: t(session, "21:00") } } });
+  const during = meta("2026-12-29", "17:40", 51.3, 50.4, "2026-12-29"), after = meta("2026-12-29", "21:00", 51.1, 50.4, "2026-12-29");
+  assert.deepEqual(averaged(during, bars, t("2026-12-29", "18:00")), { "2026-12-28": 50.4 }); // the price of an open session is not a close
+  assert.deepEqual(averaged(after, bars, t("2026-12-29", "21:30")), { "2026-12-28": 50.4, "2026-12-29": 51.1 });
+  assert.deepEqual(averaged({ ...after, regularMarketTime: t("2026-12-29", "20:40") }, bars, t("2026-12-29", "21:10")), { "2026-12-28": 50.4 }); // it comes 20 minutes late
+  assert.deepEqual(averaged(meta("2026-12-29", "21:00", 51.1, 50.4, "2026-12-30"), bars, t("2026-12-30", "09:00")), { "2026-12-28": 50.4, "2026-12-29": 51.1 }); // before the next opening
+  assert.deepEqual(averaged({ ...after, chartPreviousClose: 45 }, { "2026-12-28": 50.5 }, t("2026-12-29", "21:30")), { "2026-12-29": 51.1 }); // a dividend's cut is not a close; the day's bar can be empty
+  assert.deepEqual(averaged({}, bars, t("2026-12-29", "21:30")), {});
+});
+
 test("several sources: a connector's close that is a copy of Yahoo's confirms nothing", () => {
   const own = { "^VIX": { "2026-12-24": 14.82 }, KO: { "2026-12-24": 94.075 }, "005930.KS": { "2026-12-24": 183700 } };
   assert.deepEqual(independent({ ...own, "^KS11": { "2026-12-24": 5246.4302, "2026-12-28": 5139.09 } }), own); // 5246.43 in 32 bits
@@ -464,6 +476,41 @@ assert got()["2026-12-23"] == (4163.0, (2, 2))
 print("ok")
 `;
   assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");
+});
+
+test("forecast log: every symbol is graded on the date that its claim names", () => {
+  const code = `
+import json, os, sys, tempfile
+from argparse import Namespace
+from datetime import date, timedelta
+sys.path.insert(0, "skills/objective-market-analysis/scripts")
+import forecast_log as f
+year = "2026-01-01 2026-01-19 2026-02-16 2026-04-03 2026-05-25 2026-06-19 2026-07-03 2026-09-07 2026-11-26 2026-12-25"  # as the exchange publishes them
+year += " 2027-01-01 2027-01-18 2027-02-15 2027-03-26 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 2027-12-24"
+year += " 2028-01-17 2028-02-21 2028-04-14 2028-05-29 2028-06-19 2028-07-04 2028-09-04 2028-11-23 2028-12-25"
+week = [d for d in (date(2026, 1, 1) + timedelta(days=n) for n in range(1096)) if d.weekday() < 5]
+assert [d.isoformat() for d in week if not f.session(d)] == year.split()
+assert f.due(dict(start_date="2026-12-22", horizon=20)) == "2027-01-22"
+days = {"2027-03-12": 1, "2027-03-16": 1}
+assert f.due_on(days, "2027-03-15", "WALMEX.MX") == "2027-03-12"  # Mexico does not open that Monday
+assert f.due_on(days, "2027-03-15", "MSFT") is None and f.due_on({"2027-03-12": 1}, "2027-03-15", "WALMEX.MX") is None  # a gap in the data; not known yet
+# a currency also trades on 1 January and on Martin Luther King's day: its twentieth price comes two days before the date of the claim
+every = [d.isoformat() for d in week if "2026-01" in d.isoformat()]
+px = {d: 18 + n / 100 for n, d in enumerate(["2025-12-22", "2025-12-23", "2025-12-24", "2025-12-25", "2025-12-26", "2025-12-29", "2025-12-30", "2025-12-31", *every])}
+f.closes = lambda sym, start: sorted(px.items())
+f.every_source = lambda symbols, since: {"MXN=X": {d: {"c": c, "ok": ["yahoo", "bce"], "no": [], "s": {}} for d, c in px.items()}}
+base = dict(id=1, created="", claim="", symbol="MXN=X", horizon=20, start_date="2025-12-22", start_price=18.0)
+with tempfile.TemporaryDirectory() as tmp:
+    log = os.path.join(tmp, "log.jsonl")
+    f.write(log, [dict(base, kind="prob", op="gt", threshold=0.0, prob=0.5), dict(base, id=2, kind="range", low=0.0, high=0.001, coverage=0.9), dict(base, id=3, kind="prob", op="lt", threshold=0.0, prob=0.5, start_date=date.today().isoformat())])
+    f.cmd_resolve(Namespace(log=log))
+    a, b, c = f.read(log)
+due = f.due(base)
+assert due == "2026-01-22" and a["resolved"] == b["resolved"] == due and abs(a["realized"] - (px[due] / 18 - 1)) < 1e-12, a
+assert (a["outcome"], b["outcome"], a["sources"]) == (1, 0, ["yahoo", "bce"]) and "outcome" not in c
+print("ok")
+`;
+  assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim().split("\n").at(-1), "ok");
 });
 
 test("sync.py: the backtest of each symbol by itself", () => {

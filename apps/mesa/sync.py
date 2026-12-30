@@ -30,29 +30,16 @@ from zoneinfo import ZoneInfo
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
+TOOLS = os.path.join(REPO, "skills/objective-market-analysis/scripts")
+sys.path.append(TOOLS)
+from forecast_log import add_sessions, session  # noqa: E402  one calendar for the app and the forecast log
+
 UA = {"User-Agent": "Mozilla/5.0 (objective-market-analysis)"}
 NY, LAM = ZoneInfo("America/New_York"), 0.94
 START = date(2007, 11, 26)
-HOLIDAYS = {date.fromisoformat(x) for x in (
-    "2026-01-01 2026-01-19 2026-02-16 2026-04-03 2026-05-25 2026-06-19 2026-07-03 2026-09-07 2026-11-26 2026-12-25 "
-    "2027-01-01 2027-01-18 2027-02-15 2027-03-26 2027-05-31 2027-06-18 2027-07-05 2027-09-06 2027-11-25 2027-12-24 "
-    "2028-01-17 2028-02-21 2028-04-14 2028-05-29 2028-06-19 2028-07-04 2028-09-04 2028-11-23 2028-12-25").split()}
 EARLY = {date.fromisoformat(x) for x in "2026-11-27 2026-12-24 2027-11-26 2028-07-03 2028-11-24".split()}
-
-
 FIRST_CETES = {"2026-12-03": 6.20}  # auction of 1 December, older than the first table that was read
 CETES_URL = "https://www.banxico.org.mx/SieInternet/consultarDirectorioInternetAction.do?sector=22&accion=consultarCuadro&idCuadro=CF107&locale=es"
-
-
-def session(d):
-    return d.weekday() < 5 and d not in HOLIDAYS
-
-
-def add_sessions(d, h):
-    while h:
-        d += timedelta(days=1)
-        h -= session(d)
-    return d
 
 
 def close_utc(d):
@@ -196,7 +183,7 @@ def vol_path(r, H):
     return f
 
 
-CLOSES = os.path.join(REPO, "skills/objective-market-analysis/scripts/closes.mjs")
+CLOSES = os.path.join(TOOLS, "closes.mjs")
 OFFICIAL = ("MXN=X", "^VIX", "^VXN", "^VIX3M")  # the Fed publishes their official history
 
 
