@@ -115,6 +115,7 @@ again with `--extra` and update `mercado/fuentes`.
 - Use the daily closes only. Its live price is a copy of Yahoo's, down to the hour and the rounding, so it confirms nothing. The daily
   close is its own: on 6 February 2026 Yahoo had the VIX at 20.37, and EODHD at 17.76, like Cboe. The Kospi (KS11.INDX) is not: it comes
   from Yahoo, in 32 bits (5139.0898 for 5139.09). `closes.mjs` leaves out any symbol with such a close; confirm the Kospi in the press.
+- When the Mexican exchange's page does not answer, its shares are there too, as SYMBOL.MX.
 - `get_historical_dividends` brings the payment dates of New York's shares. Add them to `mercado/dividendos` under `eodhd`. For Brazil it
   seems to give the amount after that country's withholding.
 
