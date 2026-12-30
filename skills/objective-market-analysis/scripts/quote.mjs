@@ -4,7 +4,7 @@
 // Usage: node quote.mjs [--since YYYY-MM-DD] SYM...   (Nasdaq needs npm run build in the repo)
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { lagging } from "./closes.mjs";
+import { hoursOf, lagging } from "./closes.mjs";
 
 const H = { headers: { "User-Agent": "Mozilla/5.0 (objective-market-analysis)" } };
 const args = process.argv.slice(2);
@@ -52,11 +52,11 @@ const rows = await Promise.all(args.map(async (s) => {
     const prev = !fx && R.chartPreviousClose > 0 ? R.chartPreviousClose : before[1];
     const of = [...days].filter((x) => x[0] < date && Math.abs(x[1] / prev - 1) < 1e-4).sort().at(-1)?.[0].slice(5) ?? "sin barra diaria";
     const last = k >= 0 ? c[k] : close, late = k >= 0 && !fx && m.timestamp[k] > R.regularMarketTime + 120;
-    const T = R.currentTradingPeriod?.regular, now = Date.now() / 1000, open = T && now >= T.start && now < T.end; // after hours each one shows another trade
+    const T = hoursOf(R), now = Date.now() / 1000, open = now >= T.start && now < T.end; // after hours each one shows another trade
     const other = (await second)[s], agree = other && [last, close].some((x) => Math.abs(other / x - 1) <= (open ? 0.003 : 0.015));
     const base = since ? [...days].filter((x) => x[0] <= since).sort().at(-1) : null;
     return `${s.padEnd(10)} ${date.slice(5)} ${close.toFixed(2)} ${pct(close, prev)} (antes ${prev.toFixed(2)}, ${of})`
-      + ` @${new Date(R.regularMarketTime * 1000).toISOString().slice(11, 16)}Z${lagging(R, now) ? " AÚN NO ES EL CIERRE" : ""}`
+      + ` @${new Date(R.regularMarketTime * 1000).toISOString().slice(11, 16)}Z${open ? " en vivo" : lagging(R, now) ? " AÚN NO ES EL CIERRE" : ""}`
       + (agree ? ` = nasdaq ${other}` : other ? ` NO COINCIDE nasdaq ${other}` : " sin segunda fuente")
       + (late ? ` | fuera de horario ${last.toFixed(2)} ${pct(last, close)} @${new Date(m.timestamp[k] * 1000).toISOString().slice(11, 16)}Z` : "")
       + (base ? ` | vs ${base[0]} ${pct(last, base[1])}` : "")

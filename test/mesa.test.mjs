@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import { test } from "node:test";
 
-import { closeDate, closingHour, independent, instant, join, lagging, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
+import { closeDate, closingHour, hoursOf, independent, instant, join, lagging, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
 import { cut, expected, quoted } from "../skills/objective-market-analysis/scripts/dividends.mjs";
 
 await import("../apps/mesa/engine.js");
@@ -282,6 +282,10 @@ test("several sources: right after the bell a delayed quote is not the close yet
   assert.deepEqual([lagging(meta(end - 660), end + 660), lagging(meta(end - 1200), end)], [true, true]); // eleven minutes after it, with a price from eleven minutes before
   assert.deepEqual([lagging(meta(end - 20), end + 660), lagging(meta(end), end + 1)], [false, false]); // a trade at the bell is the close
   assert.deepEqual([lagging(meta(end - 660), end + 1500), lagging(meta(end - 660), end - 1), lagging({}, end), lagging(undefined, end)], [false, false, false, false]); // later on, the last trade of the day is
+  // Seoul, on 30 December at 15:41 with the price of 15:20: Yahoo has it closing at 15:00
+  const seoul = (t) => ({ exchangeTimezoneName: "Asia/Seoul", regularMarketTime: t, currentTradingPeriod: { regular: { start: 1798588800, end: 1798610400 } } });
+  assert.equal(hoursOf(seoul(0)).end, 1798612200);
+  assert.deepEqual([lagging(seoul(1798611600), 1798612860), lagging(seoul(1798612200), 1798612860), lagging(seoul(1798611600), 1798613700)], [true, false, false]);
 });
 
 test("several sources: a connector's close that is a copy of Yahoo's confirms nothing", () => {
@@ -377,6 +381,12 @@ for clock, n in ((start + 23400 + 600, 3), (start + 23400 + 1500, 4)):
     empty = {x: v for x, v in raw.items() if x != d[3]}
     sync.Sources.last_close(empty, slow)
     assert (len(empty), len(sync.Sources.finished(raw, slow))) == (n, n), (clock, empty)
+seoul = {"exchangeTimezoneName": "Asia/Seoul", "gmtoffset": 32400, "regularMarketTime": 1798611600, "regularMarketPrice": 1.0, "currentTradingPeriod": {"regular": {"start": 1798588800, "end": 1798610400}}}
+for clock, n in ((1798610460, 1), (1798612860, 1), (1798613700, 2)):  # at 15:01 it is still open, at 15:41 the price is that of 15:20
+    sync.time.time = lambda: clock
+    bars = {date(2026, 12, 29): (2.0, 2.0), date(2026, 12, 30): (1.0, 1.0)}
+    assert len(sync.Sources.finished(bars, seoul)) == n, clock
+sync.time.time = lambda: start + 30000
 # what Yahoo says now of a finished session goes before what a session saved
 sync.other_sources, sync.fx_closes, official = (lambda *a, **k: ({}, {})), (lambda: ({}, 19.9)), sync.other_sources
 s, now = sync.Sources({"KO": {}}, "", None, {"KO": [["2026-12-22", 103.7, {"yahoo": 103.7}], ["2026-12-21", 102.0, {"yahoo": 102.0}]]}), {"KO": {x: v for x, v in raw.items() if x != d[3]}}

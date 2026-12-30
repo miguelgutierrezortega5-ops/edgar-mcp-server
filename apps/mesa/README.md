@@ -31,7 +31,7 @@ task ids live in the app's own database. To find the app from any session, list 
   Some nights Yahoo leaves the day's close empty, or loses it for good, and the Mexican exchange only publishes the current day: the
   closes already saved in `mercado/fuentes` (`--fuentes`) fill those gaps, so always pass that document.
   Seoul, Taipei, Mexico and Cboe quote up to 20 minutes late: right after their bell the last price is not the close, and no script takes
-  it for one (`lagging`); `quote.mjs` marks it as "AÚN NO ES EL CIERRE".
+  it for one (`lagging`); `quote.mjs` marks it as "AÚN NO ES EL CIERRE". Yahoo has Seoul closing at 15:00: it does at 15:30 (`hoursOf`).
 - **Fallback:** the prices saved by the last session (`cotiz`). Every screen says which one it is using and its hour.
 - **Day's change:** units held since the previous close × (price × dollar now − previous close × dollar at that close),
   plus what was bought or sold today at the price paid. The dollar at the close comes from `cierres`. Once a session has saved a

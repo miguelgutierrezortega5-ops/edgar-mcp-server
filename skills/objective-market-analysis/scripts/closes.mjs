@@ -90,11 +90,16 @@ export function sameClose(px, pages) {
   return Object.fromEntries(Object.entries(pages).filter(([k, [d, p]]) => !px.nasdaq?.[k]?.[d] && others.some((all) => Math.abs(p / all[k]?.[d] - 1) <= 5e-5)).map(([k, [d, p]]) => [k, { [d]: p }]));
 }
 
+/** Hours of today's session in Yahoo's chart, {start, end} in seconds. For Yahoo Seoul still ends at 15:00; since 2016 it ends at 15:30. */
+export function hoursOf(meta) {
+  const { start = 0, end = 0 } = meta?.currentTradingPeriod?.regular ?? {};
+  return { start, end: meta?.exchangeTimezoneName === "Asia/Seoul" && end ? Math.max(end, start + 6.5 * 3600) : end };
+}
 /** Some exchanges' quotes come up to 20 minutes late (Seoul, Taipei, Mexico, Cboe's indices): right after the bell Yahoo's last price is
  * still one from before it, and not the close. meta: that of its chart; now: in seconds. */
 export function lagging(meta, now) {
-  const end = meta?.currentTradingPeriod?.regular?.end;
-  return now >= end && now < end + 25 * 60 && !(meta.regularMarketTime >= end - 60);
+  const { end } = hoursOf(meta);
+  return end > 0 && now >= end && now < end + 25 * 60 && !(meta.regularMarketTime >= end - 60);
 }
 
 const clocks = {};
@@ -131,14 +136,14 @@ const SOURCES = {
         }
         return;
       }
-      const r = await chart(k, `period1=${Date.parse(from) / 1000 - 86400}&period2=${Math.ceil(now / 1000)}&interval=1d`), s = r.meta.currentTradingPeriod?.regular ?? {};
-      const late = lagging(r.meta, now / 1000), live = now / 1000 < (s.end ?? 0) || late ? s.start : Infinity; // the bar of an open session holds a price, not a close
+      const r = await chart(k, `period1=${Date.parse(from) / 1000 - 86400}&period2=${Math.ceil(now / 1000)}&interval=1d`), s = hoursOf(r.meta);
+      const late = lagging(r.meta, now / 1000), live = now / 1000 < s.end || late ? s.start : Infinity; // the bar of an open session holds a price, not a close
       for (const [i, t] of (r.timestamp ?? []).entries()) {
         const d = iso((t + (r.meta.gmtoffset ?? 0)) * 1000), p = r.indicators.quote[0].close[i];
         if (p > 0 && t < live && d >= from) (out[k] ??= {})[d] = p;
       }
       // Around midnight in New York it leaves the day's bar empty; its quote of a finished session is the close.
-      const m = r.meta, open = now / 1000 >= (s.start ?? 0) && now / 1000 < (s.end ?? 0), d = m.regularMarketTime ? iso((m.regularMarketTime + (m.gmtoffset ?? 0)) * 1000) : "";
+      const m = r.meta, open = now / 1000 >= s.start && now / 1000 < s.end, d = m.regularMarketTime ? iso((m.regularMarketTime + (m.gmtoffset ?? 0)) * 1000) : "";
       if (!open && !late && d >= from && m.regularMarketPrice > 0) (out[k] ??= {})[d] ??= m.regularMarketPrice;
     });
     return out;

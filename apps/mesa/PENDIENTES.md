@@ -18,6 +18,7 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Hecho
 
+- 2026-12-29: la hora de cierre de Seúl es 15:30 y no las 15:00 que da Yahoo; con esa hora, el arreglo de abajo no cubría a Corea.
 - 2026-12-29: un precio con 20 minutos de retraso ya no pasa por cierre justo después de la campana (pasó con dos acciones de Corea), y lo
   que una fuente dice hoy va antes de lo que se guardó de ella. El cierre de la cuenta es provisional mientras algún precio tenga una sola
   fuente: se vuelve a calcular en las cinco sesiones siguientes. Antes quedaba fijo con el precio de esa tarde, y el oficial de México sale después.

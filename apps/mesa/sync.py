@@ -234,24 +234,31 @@ class Sources:
                         self.extra.setdefault(src, {}).setdefault(k, {}).setdefault(d, p)
 
     @staticmethod
+    def hours(meta):
+        """Start and end of today's session. For Yahoo Seoul still ends at 15:00; since 2016 it ends at 15:30."""
+        s = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+        start, end = s.get("start", 0), s.get("end", 0)
+        return start, max(end, start + 23400) if end and meta.get("exchangeTimezoneName") == "Asia/Seoul" else end
+
+    @staticmethod
     def lagging(meta):
         """Some exchanges' quotes come up to 20 minutes late: right after the bell the last price is still one from before it (closes.mjs)."""
-        end = ((meta.get("currentTradingPeriod") or {}).get("regular") or {}).get("end", 0)
-        return 0 <= time.time() - end < 25 * 60 and (meta.get("regularMarketTime") or 0) < end - 60
+        end = Sources.hours(meta)[1]
+        return end > 0 and 0 <= time.time() - end < 25 * 60 and (meta.get("regularMarketTime") or 0) < end - 60
 
     @staticmethod
     def finished(raw, meta):
         """Dates with a close: during a session, today's bar holds a price."""
-        s = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
-        end = datetime.fromtimestamp(s["start"] + meta.get("gmtoffset", 0), tz=timezone.utc).date() if time.time() < s.get("end", 0) or Sources.lagging(meta) else date.max
+        start, end = Sources.hours(meta)
+        end = datetime.fromtimestamp(start + meta.get("gmtoffset", 0), tz=timezone.utc).date() if time.time() < end or Sources.lagging(meta) else date.max
         return [d for d in sorted(raw) if d < end]
 
     @staticmethod
     def last_close(raw, meta):
         """Around midnight in New York Yahoo leaves the day's bar empty, and some days stay so: its quote of a finished session is the
         close."""
-        s, t = (meta.get("currentTradingPeriod") or {}).get("regular") or {}, meta.get("regularMarketTime")
-        if raw and t and meta.get("regularMarketPrice") and not s.get("start", 0) <= time.time() < s.get("end", 0) and not Sources.lagging(meta):
+        (start, end), t = Sources.hours(meta), meta.get("regularMarketTime")
+        if raw and t and meta.get("regularMarketPrice") and not start <= time.time() < end and not Sources.lagging(meta):
             day = datetime.fromtimestamp(t + meta.get("gmtoffset", 0), tz=timezone.utc).date()
             if day not in raw:
                 near = raw[max(raw)]
