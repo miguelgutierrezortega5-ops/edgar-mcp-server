@@ -684,7 +684,7 @@ function reconcile() {
   if (!v) return draw(el, h`<h2>Compara con GBM</h2>`);
   if (!el.querySelector("form")) {
     draw(el, h`<h2>Compara con GBM</h2><p>GBM valúa con el último precio operado en México (SIC). Con esos precios, tus acciones valen <b id="sicTot"></b>.</p>
-      <form id="cuadra"><label for="gbm">Valor de tus acciones que muestra GBM (MXN)</label><input id="gbm" inputmode="decimal" autocomplete="off" placeholder="Por ejemplo 25,000"><p id="cuadraTxt" class="small" style="margin-top:10px"></p></form>`);
+      <form id="cuadra"><label for="gbm">Valor de tus acciones que muestra GBM (MXN)</label><input id="gbm" inputmode="decimal" autocomplete="off" placeholder="Por ejemplo 25,000"><p id="cuadraTxt" class="small" style="margin-top:10px"></p></form><p class="small soft">¿Vas a operar una emisora? Tócala en Tus posiciones y compara ahí el precio que te muestra GBM.</p>`);
   }
   say("sicTot", cash$(v.sic));
   const g = parse($("gbm").value);
