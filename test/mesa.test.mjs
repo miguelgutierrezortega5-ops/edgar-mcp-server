@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { averaged, closeDate, closingHour, hoursOf, independent, instant, join, lagging, sameClose, settle } from "../skills/objective-market-analysis/scripts/closes.mjs";
 import { cut, expected, quoted } from "../skills/objective-market-analysis/scripts/dividends.mjs";
+import { FEEDS, matchers, newest, OPINION, parse, symbolFeed, symbolNews } from "../apps/mesa/titulares.mjs";
 
 await import("../apps/mesa/engine.js");
 const M = globalThis.Mesa;
@@ -340,6 +341,34 @@ test("who confirms a price: the session's sources, Google's close or previous cl
   const q = { p: 93.4, t: at("2026-12-23T16:00:00Z"), sic: 1866, sicT: at("2026-12-23T15:45:00Z") }, live = M.liveProof("KO", q, { KO: { p: 93.41, t: at("2026-12-23T15:58:00Z") } }, 19.95);
   assert.deepEqual(live.map((x) => [x.src, x.ok]), [["fmp", true], ["sic", true]]);
   assert.deepEqual(M.liveProof("KO", { ...q, sicT: at("2026-12-22T19:00:00Z") }, {}, 19.95), []);
+});
+
+test("headlines: the news of one symbol, without opinions nor stories about everybody", () => {
+  const now = at("2026-12-30T22:00:00Z"), uni = JSON.parse(fs.readFileSync(new URL("../apps/mesa/universo.json", import.meta.url), "utf8")).simbolos, named = matchers(uni);
+  const item = (title, guid, when, tags) => `<item><title>${title}</title><link>https://seekingalpha.com/symbol/MU/news?source=feed</link><guid isPermaLink="false">https://seekingalpha.com/${guid}</guid><pubDate>${when}</pubDate>${"<sa:stock><sa:symbol>X</sa:symbol></sa:stock>".repeat(tags)}</item>`;
+  const rss = `<rss><channel><title>Micron</title>${[
+    item("DRAM price gains to slow in Q1, NAND flash prices set to decline", "MarketCurrent:11", "Tue, 29 Dec 2026 05:58:00 -0500", 4),
+    item("Micron: The Upside Is Limited", "Article:12", "Tue, 29 Dec 2026 13:07:24 -0500", 1), // an opinion
+    item("Chip stocks under pressure as a bill advances", "MarketCurrent:13", "Mon, 28 Dec 2026 05:21:00 -0500", 24), // about a whole sector
+    item("Micron &amp; others lead a rally", "MarketCurrent:14", "Mon, 28 Dec 2026 06:21:00 -0500", 24), // filed under many, but it names it
+    item("SA Asks: Which chipmakers look cheap?", "MarketCurrent:15", "Mon, 28 Dec 2026 07:21:00 -0500", 2),
+    item("Micron opens a plant", "MarketCurrent:16", "Mon, 21 Dec 2026 07:21:00 -0500", 1)].join("")}</channel></rss>`; // old
+  assert.deepEqual(symbolNews(rss, named.MU, now).map((x) => [x.h, x.u, x.t]), [
+    ["DRAM price gains to slow in Q1, NAND flash prices set to decline", "https://seekingalpha.com/news/11", at("2026-12-29T10:58:00Z")],
+    ["Micron & others lead a rally", "https://seekingalpha.com/news/14", at("2026-12-28T11:21:00Z")]]);
+  assert.deepEqual(symbolNews("", named.MU, now), []); // the feed did not answer
+  assert.deepEqual([symbolFeed("000660.KS"), symbolFeed("BRK-B")].map((u) => u.split("/").at(-1)), ["SKHY.xml", "BRK.B.xml"]);
+  // the price of memory is news of the three that make it, whoever the title names
+  for (const h of ["DRAM price gains to slow in Q1", "Apple to pay more for mobile memory chips", "Suben los precios de memoria"]) assert.deepEqual(["MU", "000660.KS", "005930.KS", "AMD"].map((k) => named[k].test(h)), [true, true, true, false], h);
+  assert.deepEqual([named["000660.KS"].test("SK hynix begins mass production"), named["005930.KS"].test("Samsung Biologics wins a contract")], [true, false]);
+  const feed = parse(`<item><title><![CDATA[Fed &#8216;patient&#8217;]]></title><link>https://x.com/a</link><pubDate>Wed, 30 Dec 2026 16:11:00 GMT</pubDate></item><item><title>Old</title><link>https://x.com/b</link><pubDate>Thu, 25 Jun 2026 16:05:00 GMT</pubDate></item>`, "X", "en", now);
+  assert.deepEqual(feed.map((x) => [x.h, x.m, x.l]), [["Fed ‘patient’", "X", "en"]]);
+  assert.ok(OPINION.test("4 stocks to watch on Wednesday") && !OPINION.test("Company moves ahead with $5.5 billion settlement"));
+  assert.ok(FEEDS.every(([m, l, u]) => m && ["en", "es"].includes(l) && u.startsWith("https://")));
+  // three of one outlet at most while others have something to say, and always the newest first
+  const x = (m, t) => ({ m, t }), all = [x("A", 9), x("A", 8), x("A", 7), x("A", 6), x("B", 5), x("C", 1)];
+  assert.deepEqual(newest(all, 5).map((y) => y.t), [9, 8, 7, 5, 1]);
+  assert.deepEqual(newest(all.slice(0, 5), 5).map((y) => y.t), [9, 8, 7, 6, 5]);
 });
 
 test("symbol list: every entry is usable by the sheet, the simulator and the page", () => {

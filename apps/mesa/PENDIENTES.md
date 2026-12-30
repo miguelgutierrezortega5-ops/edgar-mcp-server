@@ -18,6 +18,9 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Hecho
 
+- 2026-12-30: noticias por emisora. Los canales generales traen las últimas 10 a 30 notas de todo el mercado, y entre una lectura y otra se
+  perdieron varias de una sola empresa y de los precios de la memoria. Ahora se lee también el canal de Seeking Alpha de cada emisora, que
+  guarda semanas, y dos más de The Wall Street Journal. TrendForce, Yahoo y Google Noticias prohíben la lectura automática: no se usan.
 - 2026-12-30: un pronóstico se califica con el cierre de la fecha que dice su texto. Para el dólar y México se contaban sus propias
   sesiones, y como el dólar también se mueve en Año Nuevo se habría calificado dos días antes. Ninguno de los ya calificados cambia.
 - 2026-12-30: el cierre oficial de México se toma de la cotización de Yahoo, que lo repite, y no de su barra diaria, que trae la última

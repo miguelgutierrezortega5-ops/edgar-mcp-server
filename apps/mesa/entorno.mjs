@@ -8,8 +8,8 @@
  *   titulares.json   {t, k: {SYMBOL: [[title, outlet, link, time, language]]}, sec: {SYMBOL: [[form, date, what, link]]}}
  *   lectura.txt      the same headlines in short lines, those told by several outlets first, for the session that writes
  *                    mercado/noticias: it keeps only what two outlets or an official source say
- * Headlines come from the feeds that each outlet publishes for readers, and from Nasdaq's page of each symbol. Every symbol of
- * universo.json is asked, not only the ones held. Opinion pieces ("better buy", "should you buy") are left out. */
+ * Headlines come from the feeds that each outlet publishes for readers (titulares.mjs), and from Nasdaq's page and Seeking Alpha's feed
+ * of each symbol. Every symbol of universo.json is asked, not only the ones held. Opinion pieces ("better buy") are left out. */
 import fs from "node:fs";
 import path from "node:path";
 import { httpGet } from "../../dist/services/http.js";
@@ -17,6 +17,7 @@ import { getPositioning } from "../../dist/signals/cot.js";
 import { getEffr, getFedFundsFutures, getFomcMeetings, getKalshiSeries, impliedPath } from "../../dist/signals/fed.js";
 import { getFearGreed } from "../../dist/signals/sentiment.js";
 import { closes } from "../../skills/objective-market-analysis/scripts/closes.mjs";
+import { alike, FEEDS, isCompany, MARKET, matchers, newest, OPINION, parse, symbolFeed, symbolNews, text } from "./titulares.mjs";
 
 const args = process.argv.slice(2), dir = args[args.indexOf("--salida") + 1];
 if (!args.includes("--salida") || !dir) { console.error("falta --salida DIR"); process.exit(2); }
@@ -75,52 +76,32 @@ async function gauges() {
 }
 
 // ---------- Headlines ----------
-const FEEDS = [
-  ["MarketWatch", "en", "https://feeds.content.dowjones.io/public/rss/mw_topstories"], ["The Wall Street Journal", "en", "https://feeds.content.dowjones.io/public/rss/RSSMarketsMain"],
-  ["CNBC", "en", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=20910258"], ["Seeking Alpha", "en", "https://seekingalpha.com/market_currents.xml"],
-  ["Investing.com", "en", "https://www.investing.com/rss/news_25.rss"], ["Nikkei Asia", "en", "https://asia.nikkei.com/rss/feed/nar"], ["The Korea Herald", "en", "https://www.koreaherald.com/rss/newsAll"],
-  ["Expansión", "es", "https://expansion.mx/rss/mercados"], ["El Financiero", "es", "https://www.elfinanciero.com.mx/arc/outboundfeeds/rss/category/mercados/?outputType=xml"], ["Bloomberg Línea", "es", "https://www.bloomberglinea.com/arc/outboundfeeds/rss/?outputType=xml"],
-  ["Investing.com", "es", "https://mx.investing.com/rss/news_25.rss"], ["Reserva Federal", "en", "https://www.federalreserve.gov/feeds/press_all.xml"], ["BEA", "en", "https://apps.bea.gov/rss/rss.xml"], ["BLS", "en", "https://www.bls.gov/feed/bls_latest.rss"],
-];
-const OPINION = /better (buy|stock|dividend)|(should|could|would|can) you|is (it|now|this|[\w&. ]+ stock) (a|too|time|still)|stocks? (to (buy|own|watch|hold)|that|for)|\$\d[\d,]* (to invest|into|in)|millionaire|retire|forever|vs\.? |which .+(stock|company)|prediction|here'?s (how|why|what)|why i\b|my (top|favorite)|undervalued|overvalued|bull case|bear case|buy the dip|reasons? (to|why)|no-brainer|magnificent|skyrocket|incredible|(great|bad) news|one thing|big reason|where i stand|heavily search|trending stock|(need|facts|what) to know|you should know|key insights|facts to note|some information|(larger|bigger) (drop|fall|gain|decline)|(dips?|declines?|drops?|falls?|gains?|rises?|ascends?) (more than|while)|outpaces|etf (in|out)flow|option activity|shares cross|analyst blog|(research|stock|analyst) reports|brokers suggest|dow movers|\?$/i;
-const MARKET = /trump|\bfed\b|tariff|arancel|china|chip|\bAI\b|\bIA\b|rate|tasa|inflaci|inflation|\boil\b|crude|petr[oó]leo|gold|\boro\b|dollar|d[oó]lar|peso\b|bond|bono|stock|bolsa|acciones|earnings|recesi|recession|economy|econom[ií]a|treasury|banxico|hacienda|t-mec|usmca|\bwar\b|guerra|iran|irán|russia|rusia|bitcoin|credit/i;
-const text = (s) => String(s ?? "").replace(/<!\[CDATA\[|\]\]>/g, "").replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))).replace(/&(amp|lt|gt|quot|apos|nbsp);/g, (_, e) => ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " })[e]).replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
-async function feed([outlet, lang, url]) {
-  const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0 (compatible; market-data-client)", Accept: "application/rss+xml, application/xml, text/xml, */*" }, signal: AbortSignal.timeout(15000) });
+const UA = { "User-Agent": "Mozilla/5.0 (compatible; market-data-client)", Accept: "application/rss+xml, application/xml, text/xml, */*" }, named = matchers(uni);
+async function xml(url) {
+  const r = await fetch(url, { headers: UA, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
-  const pick = (x, tag) => text((new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`).exec(x) ?? [])[1]);
-  return (await r.text()).split(/<item[\s>]/).slice(1).map((x) => {
-    const when = pick(x, "pubDate") || pick(x, "dc:date"), t = Date.parse(/^\d{4}-\d\d-\d\d \d/.test(when) ? `${when.replace(" ", "T")}Z` : when);
-    return { h: pick(x, "title"), m: outlet, u: pick(x, "link"), t: Number.isFinite(t) ? t : null, l: lang, d: pick(x, "description").slice(0, 260) };
-  }).filter((x) => x.h && /^https:\/\//.test(x.u) && (x.t === null || (now - x.t < 4 * DAY && x.t < now + DAY)));
+  return r.text();
 }
-/** Words that identify a symbol in a headline; the rest use the first words of their name. */
-const NAMES = { "NVDA": "NVIDIA|Nvidia", "GOOGL": "Alphabet|Google", "TSM": "TSMC|Taiwan Semiconductor", "XYZ": "Block Inc|Cash App|Jack Dorsey", "KO": "Coca[- ]Cola", "JNJ": "Johnson & Johnson|J&J", "BE": "Bloom Energy", "TMUS": "T-Mobile", "AMX": "América Móvil|America Movil", "FMX": "FEMSA", "HON": "Honeywell", "USB": "U\\.?S\\.? Bancorp", "TBBB": "Tiendas 3B|BBB Foods", "VIST": "Vista Energy", "ALPEKA.MX": "Alpek",
-  "NAFTRACISHRS.MX": "BMV|Bolsa [Mm]exicana|S&P/BMV", "^SOX": "[Cc]hip stocks|[Cc]hipmakers?|[Ss]emiconductor(s|es)?", "^NDX": "Nasdaq", "^GSPC": "S&P 500|Wall Street", "^TNX": "Treasury yields?|bonos del Tesoro", "MXN=X": "[Pp]eso mexicano|[Mm]exican peso|[Tt]ipo de cambio|Dólar (abre|cierra|hoy)|Peso(?! (chileno|argentino|colombiano|dominicano))", "GLD": "[Gg]old|[Oo]ro", "XBI": "[Bb]iotech(s|nolog[ií]a)?", "XLE": "[Oo]il|[Pp]etróleo|OPEC|OPEP", "^KS11": "KOSPI|Kospi", "^N225": "Nikkei 225|Tokyo stocks" };
-const isCompany = ([k, u]) => !u.etf && !["idx", "vol", "tasa", "ref", "fx", "no"].includes(u.t) && !k.includes(".");
-const matcher = Object.fromEntries(Object.entries(uni).filter(([k, u]) => NAMES[k] || isCompany([k, u]) || k.endsWith(".KS")).map(([k, u]) => [k, new RegExp(`(^|[^\\w])(${NAMES[k] ?? u.n.replace(/\s*\(.*\)/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?![\\w])`)]));
-
+/** Runs a job for every item, n at a time. */
+const each = (list, n, job) => { const queue = [...list]; return Promise.all(Array.from({ length: n }, async () => { while (queue.length) await job(queue.shift()); })); };
 async function headlines() {
-  const items = (await Promise.all(FEEDS.map((f) => attempt(`${f[0]} (${f[1]})`, () => feed(f))))).filter(Boolean).flat(), by = {};
+  const items = (await Promise.all(FEEDS.map(([outlet, lang, url]) => attempt(`${outlet} (${lang})`, async () => parse(await xml(url), outlet, lang, now))))).filter(Boolean).flat(), by = {};
   const put = (k, x) => { const l = (by[k] ??= []); if (!l.some((y) => alike(y.h, x.h) > 0.8)) l.push(x); };
-  for (const x of items) if (!OPINION.test(x.h)) for (const [k, re] of Object.entries(matcher)) if (re.test(x.h)) put(k, x);
-  const queue = Object.entries(uni).filter(isCompany);
-  await Promise.all(Array.from({ length: 6 }, async () => {
-    while (queue.length) {
-      const [k] = queue.shift(), r = await attempt("noticias por emisora", () => httpGet("nasdaq", `/api/news/topic/articlebysymbol?q=${k.toLowerCase()}|stocks&offset=0&limit=12&fallback=true`));
-      for (const x of r?.data?.rows ?? []) {
-        const m = /(\d+) (minute|hour|day)/.exec(x.ago ?? ""), t = m ? now - Number(m[1]) * { minute: 6e4, hour: 36e5, day: DAY }[m[2]] : Date.parse(`${x.created} 12:00 UTC`);
-        // the page lists every story that names the company: keep those about it
-        if (Number.isFinite(t) && now - t < 5 * DAY && !OPINION.test(x.title) && (matcher[k]?.test(x.title) || new RegExp(`\\b${k}\\b`).test(x.title))) put(k, { h: text(x.title), m: x.publisher, u: `https://www.nasdaq.com${x.url}`, t, l: "en" });
-      }
+  for (const x of items) if (!OPINION.test(x.h)) for (const [k, re] of Object.entries(named)) if (re.test(x.h)) put(k, x);
+  const companies = Object.entries(uni).filter(isCompany).map(([k]) => k);
+  await Promise.all([each(companies, 6, async (k) => {
+    const r = await attempt("noticias por emisora", () => httpGet("nasdaq", `/api/news/topic/articlebysymbol?q=${k.toLowerCase()}|stocks&offset=0&limit=12&fallback=true`));
+    for (const x of r?.data?.rows ?? []) {
+      const m = /(\d+) (minute|hour|day)/.exec(x.ago ?? ""), t = m ? now - Number(m[1]) * { minute: 6e4, hour: 36e5, day: DAY }[m[2]] : Date.parse(`${x.created} 12:00 UTC`);
+      // the page lists every story that names the company: keep those about it
+      if (Number.isFinite(t) && now - t < 5 * DAY && !OPINION.test(x.title) && (named[k]?.test(x.title) || new RegExp(`\\b${k}\\b`).test(x.title))) put(k, { h: text(x.title), m: x.publisher, u: `https://www.nasdaq.com${x.url}`, t, l: "en" });
     }
-  }));
+  }), each([...companies, "000660.KS", "005930.KS"].filter((k) => k !== "GOOG"), 4, async (k) => {
+    for (const x of symbolNews(await attempt("Seeking Alpha por emisora", () => xml(symbolFeed(k))) ?? "", named[k], now)) put(k, x);
+  })]);
   for (const [copy, from] of [["GOOG", "GOOGL"], ["GLDM", "GLD"], ["IAU", "GLD"], ["QQQ", "^NDX"], ["QQQM", "^NDX"], ["QLD", "^NDX"], ["SMH", "^SOX"], ["SPY", "^GSPC"]]) if (by[from]) by[copy] = by[from];
   return { items, by };
 }
-const words = (s) => new Set(s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").match(/[a-z0-9%$.]{4,}/g) ?? []);
-/** Share of the shorter headline's words that the other one has. */
-function alike(a, b) { const x = words(a), y = words(b); let c = 0; for (const w of x) if (y.has(w)) c++; return c / Math.max(1, Math.min(x.size, y.size)); }
 
 // ---------- Official filings (SEC) ----------
 const ITEMS = { 1.01: "firmó un contrato importante", 1.02: "terminó un contrato importante", 1.03: "quiebra", 1.05: "incidente de ciberseguridad", 2.01: "compró o vendió un negocio", 2.02: "publicó resultados", 2.03: "tomó deuda", 2.05: "recorte o reestructura", 2.06: "reconoció una pérdida de valor", 3.01: "aviso de la bolsa sobre su listado", 4.01: "cambió de auditor", 4.02: "sus cuentas pasadas ya no son confiables", 5.01: "cambio de control", 5.02: "cambio de directivos o de su pago", 5.03: "cambió sus estatutos", 5.07: "votación de accionistas", 7.01: "comunicado a inversionistas", 8.01: "otro anuncio" };
@@ -145,7 +126,7 @@ async function filings() {
 }
 
 const [thermo, news, sec] = await Promise.all([gauges(), headlines(), attempt("SEC", filings)]);
-const rows = (l, n) => l.sort((a, b) => (b.t ?? 0) - (a.t ?? 0)).slice(0, n).map((x) => [x.h.slice(0, 170), x.m, x.u, x.t ? iso(x.t).slice(0, 16) + "Z" : null, x.l]);
+const rows = (l, n) => newest(l, n).map((x) => [x.h.slice(0, 170), x.m, x.u, x.t ? iso(x.t).slice(0, 16) + "Z" : null, x.l]);
 fs.writeFileSync(path.join(dir, "termometro.json"), JSON.stringify(thermo));
 fs.writeFileSync(path.join(dir, "titulares.json"), JSON.stringify({ t: iso(now), k: Object.fromEntries(Object.entries(news.by).map(([k, l]) => [k, rows(l, 5)])), sec: sec ?? {} }));
 // Stories told by several outlets: groups of headlines that share most of their words.
@@ -155,6 +136,6 @@ for (const x of [...news.items, ...Object.values(news.by).flat()].filter((y, i, 
   if (g) g.push(x); else groups.push([x]);
 }
 const line = (x) => `${x.t ? iso(x.t).slice(5, 16).replace("T", " ") : "sin hora"} | ${x.m} | ${x.h}${x.d ? ` | ${x.d}` : ""} | ${x.u}`, many = groups.filter((g) => new Set(g.map((x) => x.m)).size > 1);
-fs.writeFileSync(path.join(dir, "lectura.txt"), [`# Contado por dos o más medios (${many.length})`, ...many.map((g) => g.map(line).join("\n   = ")), "", "# Por emisora", ...Object.entries(news.by).flatMap(([k, l]) => [`## ${k}`, ...l.sort((a, b) => (b.t ?? 0) - (a.t ?? 0)).slice(0, 8).map(line)]), "", "# Otros de las últimas 30 horas", ...news.items.filter((x) => x.t && now - x.t < 30 * 36e5 && MARKET.test(x.h) && !OPINION.test(x.h) && !Object.values(news.by).some((l) => l.includes(x))).sort((a, b) => b.t - a.t).slice(0, 60).map((x) => `${x.m} | ${x.h}`), "", "# Reportes a la SEC", ...Object.entries(sec ?? {}).flatMap(([k, l]) => l.map((x) => `${k} ${x.slice(0, 3).join(" | ")}`))].join("\n"));
+fs.writeFileSync(path.join(dir, "lectura.txt"), [`# Contado por dos o más medios (${many.length})`, ...many.map((g) => g.map(line).join("\n   = ")), "", "# Por emisora", ...Object.entries(news.by).flatMap(([k, l]) => [`## ${k}`, ...newest(l, 12, 8).map(line)]), "", "# Otros de las últimas 30 horas", ...news.items.filter((x) => x.t && now - x.t < 30 * 36e5 && MARKET.test(x.h) && !OPINION.test(x.h) && !Object.values(news.by).some((l) => l.includes(x))).sort((a, b) => b.t - a.t).slice(0, 60).map((x) => `${x.m} | ${x.h}`), "", "# Reportes a la SEC", ...Object.entries(sec ?? {}).flatMap(([k, l]) => l.map((x) => `${k} ${x.slice(0, 3).join(" | ")}`))].join("\n"));
 console.log(`termómetro: ${thermo.items.length} de 9 indicadores | titulares: ${news.items.length} de ${FEEDS.length} canales, ${Object.keys(news.by).length} claves con noticias, ${many.length} temas en dos o más medios | SEC: ${sec ? Object.values(sec).flat().length : 0} reportes${Object.keys(fails).length ? ` | sin respuesta: ${JSON.stringify(fails)}` : ""}`);
 process.exit(0);

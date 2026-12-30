@@ -16,6 +16,7 @@ task ids live in the app's own database. To find the app from any session, list 
 | `hoja.py` | Writes the CSV that becomes the live price sheet (GOOGLEFINANCE formulas) in Google Drive |
 | `sync.py` | Computes risk, index odds, track record, series and closes, and compares every price between sources; run by the analysis session |
 | `entorno.mjs` | Gathers market gauges, headlines and official filings, each with its source and date |
+| `titulares.mjs` | The news feeds, the words that tie a headline to a symbol, and what is left out |
 | `resumen.mjs` | Prints the account, risk, scenarios and alerts from the same documents and engine as the page |
 
 ## Where the numbers come from
@@ -92,7 +93,7 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 D=<a directory outside the repository>
 # 1. save cartera, operaciones and cierres from the database into $D (ArtifactData get, out_dir)
 python3 apps/mesa/sync.py --salida $D/sal --cartera $D/cartera.json --operaciones $D/operaciones.json --cierres $D/cierres.json --fuentes $D/fuentes.json --dividendos $D/dividendos.json
-node apps/mesa/entorno.mjs --salida $D/sal                # then read $D/sal/lectura.txt and write noticias.json
+node apps/mesa/entorno.mjs --salida $D/sal                # then read the whole of $D/sal/lectura.txt and write noticias.json
 node apps/mesa/resumen.mjs $D [--mover EF:SPY:10000]      # the same numbers the app shows, to write an alert or an answer
 # 2. write riesgo, pronosticos, historial, series, fuentes, dividendos, termometro, titulares, noticias (mercado) and cotiz, cierres
 #    (data/users/me) in one ArtifactData batch
