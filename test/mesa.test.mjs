@@ -578,6 +578,39 @@ print("ok")
   assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim().split("\n").at(-1), "ok");
 });
 
+test("forecast log: luck moves together, and rises and falls are scored apart", () => {
+  const code = `
+import sys
+from statistics import mean
+sys.path.insert(0, "apps/mesa")
+import sync
+import forecast_log as f
+row = lambda sym, op, th, p, o=0, day="2026-12-31": dict(id=1, kind="prob", claim="", symbol=sym, op=op, threshold=th, prob=p, outcome=o, resolved=day, realized=0.0, start_date="2026-12-01", start_price=1.0, horizon=21)
+assert [f.kind(row("MSFT", *x, 0.5)) for x in (("ge", 0.05), ("le", -0.05), ("gt", 0.0), ("lt", 0.0), ("ge", -0.05))] == ["sube", "cae", "arriba", "abajo", None]
+assert f.kind(row("MXN=X", "gt", 0.0, 0.5)) is None  # the dollar rises when shares fall: it is not optimism
+many = [row(f"S{n}", "ge", 0.05, 0.2) for n in range(30)]
+alone, both = f.luck(many, 2000, 0.0), f.luck(many, 2000)
+wide = lambda s, k="sube": s["kinds"][k][1900] - s["kinds"][k][100]
+assert abs(mean(alone["kinds"]["sube"]) - 6) < 0.3 and abs(mean(both["kinds"]["sube"]) - 6) < 0.6  # the mean does not change, the range does
+assert 5 <= wide(alone) <= 9 and wide(both) > 1.8 * wide(alone), (wide(alone), wide(both))
+# one symbol on one date is one move: either it rises or it falls, and a fall of 10% is also one of 5%
+s = f.luck([row("A", "ge", 0.05, 0.5), row("A", "le", -0.05, 0.5)], 500)
+assert sum(s["kinds"]["sube"]) + sum(s["kinds"]["cae"]) == 500 and 200 < sum(s["kinds"]["sube"]) < 300 and set(s["brier"]) == {0.25}
+s = f.luck([row("A", "le", -0.05, 0.5), row("A", "le", -0.10, 0.5)], 500)
+assert set(s["kinds"]["cae"]) == {0, 2}
+# two shares fall together more often than one share and an inverse fund, which is 4% of the time when neither knows of the other
+both = lambda a, b: mean(x > 0.6 for x in f.luck([row(a, "le", -0.05, 0.2), row(b, "le", -0.05, 0.2)])["brier"])
+assert both("A", "B") > 0.055 and both("A", "SOXS") < 0.025, (both("A", "B"), both("A", "SOXS"))
+assert f.by_kind([row("SOXS", "ge", 0.0, 0.5)], f.luck([row("SOXS", "ge", 0.0, 0.5)], 10)) == ([], dict(v=0, p=1.0))
+t = sync.track(many + [row("B", "le", -0.05, 0.6, 1), row("B", "ge", 0.05, 0.4, 0, "2026-11-30"), row("C", "lt", 0.0, 1.0, 1), row("C", "le", 0.0, 0.58, 1)])
+assert [(c["b"], c["n"]) for c in t["cal"]] == [("20–40%", 30), ("40–60%", 2), ("60–80%", 1), ("80–100%", 1)], t["cal"]  # a 60% counts once
+assert [(x["k"], x["n"], x["real"]) for x in t["tipos"]] == [("sube", 31, 0.0), ("cae", 1, 1.0), ("abajo", 2, 1.0)] and t["sesgo"]["v"] == 7.2, t["tipos"]
+assert t["banda"][0] < t["esperado"] < t["banda"][1] and sync.track([])["tipos"] == [], t
+print("ok")
+`;
+  assert.equal(execFileSync("python3", ["-c", code], { cwd: new URL("..", import.meta.url), encoding: "utf8" }).trim(), "ok");
+});
+
 test("sync.py: the backtest of each symbol by itself", () => {
   const code = `
 import math, random, sys

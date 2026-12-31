@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 TOOLS = os.path.join(REPO, "skills/objective-market-analysis/scripts")
 sys.path.append(TOOLS)
-from forecast_log import add_sessions, session  # noqa: E402  one calendar for the app and the forecast log
+from forecast_log import add_sessions, buckets, by_kind, luck, session  # noqa: E402  one calendar and one luck for the app and the forecast log
 
 UA = {"User-Agent": "Mozilla/5.0 (objective-market-analysis)"}
 NY, LAM = ZoneInfo("America/New_York"), 0.94
@@ -642,13 +642,10 @@ def track(rows):
     pr = [r for r in rows if r["kind"] == "prob" and "outcome" in r]
     rg = [r for r in rows if r["kind"] == "range" and "outcome" in r]
     b = lambda xs: sum((r["prob"] - r["outcome"]) ** 2 for r in xs) / len(xs) if xs else None
-    rng = random.Random(0)
-    sims = sorted(sum((r["prob"] - (rng.random() < r["prob"])) ** 2 for r in pr) / len(pr) for _ in range(8000)) if pr else [0]
-    cal = []
-    for lo in range(0, 100, 20):
-        g = [r for r in pr if lo <= r["prob"] * 100 < lo + 20 + (lo == 80)]
-        if g:
-            cal.append(dict(b=f"{lo}–{lo + 20}%", n=len(g), dicho=round(mean(r["prob"] for r in g), 3), real=round(mean(r["outcome"] for r in g), 3)))
+    sims = luck(pr) if pr else dict(brier=[0])
+    kinds, bias = by_kind(pr, sims) if pr else ([], None)
+    band = [round(sims["brier"][int(f * len(sims["brier"]))], 3) for f in (0.05, 0.95)]
+    cal = [dict(b=f"{lo}–{lo + 20}%", n=len(g), dicho=round(mean(r["prob"] for r in g), 3), real=round(mean(r["outcome"] for r in g), 3)) for lo, g in buckets(pr)]
     ref = [r for r in pr if r.get("ref") is not None]
     hab = 1 - b(ref) / (sum((r["ref"] - r["outcome"]) ** 2 for r in ref) / len(ref)) if ref else None
     items = []
@@ -659,7 +656,8 @@ def track(rows):
             x.update(o=r["outcome"], r=round(r["realized"], 4), d=r.get("resolved"), f=r.get("sources"))
         items.append(x)
     return dict(dobles=sum(len(r.get("sources") or []) > 1 for r in pr + rg), brier=round(b(pr), 3) if pr else None, esperado=round(sum(r["prob"] * (1 - r["prob"]) for r in pr) / len(pr), 3) if pr else None,
-                banda=[round(sims[int(0.05 * len(sims))], 3), round(sims[int(0.95 * len(sims)) - 1], 3)], n=len(pr), nr=len(rg), aciertos_rango=round(mean(r["outcome"] for r in rg), 3) if rg else None,
+                banda=band, tipos=[{**x, "dicho": round(x["dicho"], 3), "real": round(x["real"], 3), "azar": [round(v, 3) for v in x["azar"]]} for x in kinds],
+                sesgo=bias and dict(v=round(bias["v"], 1), p=round(bias["p"], 3)), n=len(pr), nr=len(rg), aciertos_rango=round(mean(r["outcome"] for r in rg), 3) if rg else None,
                 direccion=[round(b([r for r in pr if r["threshold"] == 0]) or 0, 3), sum(r["threshold"] == 0 for r in pr)], magnitud=[round(b([r for r in pr if r["threshold"] != 0]) or 0, 3), sum(r["threshold"] != 0 for r in pr)],
                 habilidad=round(hab, 3) if hab is not None else None, cal=cal, items=items)
 

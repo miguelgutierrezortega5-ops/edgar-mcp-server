@@ -57,6 +57,8 @@ const S = { tab: "hoy", H: "20", simH: "20", hide: store.get("ocultar", false), 
 const cash$ = (x, sign, dec) => (S.hide ? "$•••" : M.money(x, sign, dec));
 const tone = (x) => (x > 0 ? "gain" : x < 0 ? "loss" : "");
 const nameOf = (k) => S.docs.cartera?.posiciones.find((p) => p.k === k)?.n ?? S.uni[k]?.n ?? k;
+/** "de hoy 1:00 PM", "del jueves 31 dic 1:00 PM". */
+const from = (t) => (/^(hoy|ayer|mañana)/.test(low(t)) ? "de " : "del ") + low(t);
 const low = (t) => { const s = M.when({ t: typeof t === "number" ? new Date(t).toISOString() : t }, S.now); return s.charAt(0).toLowerCase() + s.slice(1); };
 /** Symbols an agenda item is about (one, several or none). */
 const about = (e) => [].concat(e.k ?? []);
@@ -265,10 +267,10 @@ function header() {
     : `Bolsa cerrada, abre ${day} ${at(mk.nextOpen)}${mk.mxOffNext ? ", solo Nueva York" : ""}`;
   let price = "Sin precios todavía";
   const t = val?.newest ?? S.quotes["^NDX"]?.t, stuck = live && val?.rows.length && val.rows.filter((r) => r.quote?.src === "sesión").length > val.rows.length / 2;
-  if (stuck && !S.err.hoja) price = h`Hoja en vivo <b>atorada</b>: precios de ${low(t)}`;
+  if (stuck && !S.err.hoja) price = h`Hoja en vivo <b>atorada</b>: precios ${from(t)}`;
   else if (live && !S.err.hoja) price = mk.open && now - (t ?? 0) > 5 * 60e3 ? h`Precios <b>atrasados</b>, de ${M.ago(t, now)}` : h`${mk.open ? "Precios en vivo" : "Últimos precios"}, <b>${low(t)}</b>`;
-  else if (live) price = h`Sin conexión: precios de <b>${low(t)}</b>`;
-  else if (t) price = h`Precios <b>guardados</b> de ${low(t)}`;
+  else if (live) price = h`Sin conexión: precios <b>${from(t)}</b>`;
+  else if (t) price = h`Precios <b>guardados</b> ${from(t)}`;
   draw("estado", h`<span class="dot ${mk.open ? "on" : ""}"></span>${market}<br>${price}`);
 }
 
@@ -462,6 +464,17 @@ function scenarios() {
     <table><thead><tr><th>Los chips</th><th>Probabilidad</th><th>Tu cuenta, en promedio</th></tr></thead><tbody>${s.map((b, i) => h`<tr><td>${BANDTXT[i]}</td><td>${small(p[i])}</td><td class="${tone(b.mean)}">${cash$(b.mean, true)}</td></tr>`)}</tbody></table>`);
 }
 
+const KIND = { sube: "Sube fuerte", cae: "Cae fuerte", arriba: "Termina arriba", abajo: "Termina abajo" };
+/** Whether rises and falls came as often as foretold, and how far luck alone takes that. */
+function kinds(r) {
+  if (!r.tipos?.length) return "";
+  const { v, p } = r.sesgo, n = r.tipos.reduce((s, x) => s + x.n, 0), cases = Math.round(Math.abs(v)), side = v >= 0 ? "optimista" : "pesimista";
+  return h`<h3 style="margin-top:20px">Por tipo de pronóstico</h3>
+    <table><thead><tr><th></th><th>Dijimos</th><th>Pasó</th><th>Por azar</th></tr></thead><tbody>${r.tipos.map((x) => h`<tr><td>${KIND[x.k]}<small>${x.n} ${x.n === 1 ? "caso" : "casos"}</small></td><td>${M.prob(x.dicho)}</td><td>${M.prob(x.real)}</td><td>${Math.round(x.azar[0] * 100)} a ${M.prob(x.azar[1])}</td></tr>`)}</tbody></table>
+    <p class="small">${cases ? `Entre las alzas que ${v >= 0 ? "faltaron y las caídas que sobraron" : "sobraron y las caídas que faltaron"} suman ${cases} de ${n} casos: un sesgo ${side}. Solo por azar, uno así o mayor sale ${M.prob(p)} de las veces${p < 0.05 ? ", así que hay que corregirlo" : ", así que aún no se distingue de la suerte"}.` : `Alzas y caídas se dieron tanto como lo dicho en ${n} casos.`}</p>
+    <p class="small soft">“Por azar” es el rango en que caería 9 de cada 10 veces si cada probabilidad fuera exacta. Es ancho porque lo que vence en un mismo mes se mueve junto.</p>`;
+}
+
 function record() {
   const r = S.docs.historial;
   if (!r) return;
@@ -472,6 +485,7 @@ function record() {
     <h3 style="margin-top:20px">Lo que dijimos contra lo que pasó</h3>
     <p style="margin-top:6px"><span class="key"><u></u>dijimos</span><span class="key"><i></i>pasó</span></p>
     <div class="cal">${r.cal.map((c) => h`<div class="r"><span><b>${c.b}</b><br><span class="soft">${c.n} casos</span></span><div><div class="ax" role="img" aria-label="Dijimos ${M.prob(c.dicho)}, pasó ${M.prob(c.real)}"><u style="left:${(c.dicho * 100).toFixed(1)}%"></u><i style="left:${(c.real * 100).toFixed(1)}%"></i></div><span class="soft">dijimos ${M.prob(c.dicho)}, pasó ${c.real === 0 ? "0%" : c.real === 1 ? "100%" : M.prob(c.real)}</span></div></div>`)}</div>
+    ${kinds(r)}
     ${r.dobles ? h`<p class="small soft" style="margin-top:12px">${r.dobles === r.n + r.nr ? `Los ${r.dobles} se calificaron` : `${r.dobles} de ${r.n + r.nr} se calificaron`} con un cierre en el que coinciden dos o más fuentes.</p>` : ""}
     <p class="small soft" style="margin-top:8px">Dirección (sube o baja): ${M.num(r.direccion[0], 3)} en ${r.direccion[1]}. Tamaño (cae 5%, sube 10%…): ${M.num(r.magnitud[0], 3)} en ${r.magnitud[1]}.${r.nr ? ` Rangos: ${Math.round(r.aciertos_rango * r.nr)} de ${r.nr} acertados.` : ""}</p>`);
 }

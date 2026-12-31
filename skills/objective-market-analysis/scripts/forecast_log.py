@@ -31,7 +31,9 @@ import sys
 import tempfile
 import urllib.parse
 import urllib.request
+from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
+from statistics import NormalDist
 
 UA = "Mozilla/5.0 (objective-market-analysis)"
 CLOSES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "closes.mjs")
@@ -134,6 +136,62 @@ def judge(fc, realized):
     return int(fc["low"] <= realized <= fc["high"])
 
 
+AGAINST = {"MXN=X", "^VIX", "SOXS", "DRIP"}  # they rise when shares fall: a rise foretold in one is not optimism
+KINDS = {"sube": "subida grande", "cae": "caída grande", "arriba": "termina arriba", "abajo": "termina abajo"}
+
+
+def kind(r):
+    """What a probability is about: a big rise, a big fall, or ending above or below the start."""
+    if r["symbol"] in AGAINST:
+        return None
+    up, th = r["op"] in ("ge", "gt"), r["threshold"]
+    return ("arriba" if up else "abajo") if th == 0 else "sube" if up and th > 0 else "cae" if not up and th < 0 else None
+
+
+def lean(pairs):
+    """Falls beyond those stated minus rises beyond those stated, from (kind, probability, outcome): above zero the forecasts were optimistic."""
+    return sum((o - p) * (1 if k in ("cae", "abajo") else -1) for k, p, o in pairs if k)
+
+
+def luck(rows, tries=4000, together=0.3):
+    """What the same forecasts would give if every stated probability were exact, sorted: Brier scores, how many of each kind come true and
+    lean. They are not independent: the monthly moves of the symbols in this log correlate 0.3 on average since 2008, so those due in one
+    month share a common move, and two thresholds of one symbol on one date are the same move."""
+    rng, norm, own = random.Random(0), NormalDist(), (1 - together) ** 0.5
+    at = []
+    for r in rows:
+        low, p, d = r["op"] in ("le", "lt"), min(0.999, max(0.001, r["prob"])), r.get("resolved") or due(r)
+        at.append(((d, r["symbol"]), low, norm.inv_cdf(p if low else 1 - p), r["prob"], kind(r)))
+    moves, months, briers, kinds, leans = sorted({x[0] for x in at}), sorted({x[0][0][:7] for x in at}), [], defaultdict(list), []
+    for _ in range(tries):
+        month = {m: rng.gauss(0, 1) * together ** 0.5 for m in months}
+        move = {m: month[m[0][:7]] * (-1 if m[1] in AGAINST else 1) + own * rng.gauss(0, 1) for m in moves}
+        got = [(k, p, int(move[m] < cut if low else move[m] > cut)) for m, low, cut, p, k in at]
+        briers.append(sum((p - o) ** 2 for _, p, o in got) / len(got))
+        leans.append(lean(got))
+        for k in KINDS:
+            kinds[k].append(sum(o for x, _, o in got if x == k))
+    return dict(brier=sorted(briers), kinds={k: sorted(v) for k, v in kinds.items()}, lean=sorted(leans))
+
+
+def by_kind(rows, sims):
+    """[{k, n, dicho, real, azar: [low, high]}] of each kind, with the range in which luck alone leaves 9 of 10 cases, and the lean with the share
+    of cases in which luck alone would lean that far to the same side."""
+    out, pick = [], lambda xs, f: xs[min(len(xs) - 1, int(f * len(xs)))]
+    for k in KINDS:
+        g = [r for r in rows if kind(r) == k]
+        if g:
+            out.append(dict(k=k, n=len(g), dicho=sum(r["prob"] for r in g) / len(g), real=sum(r["outcome"] for r in g) / len(g), azar=[pick(sims["kinds"][k], f) / len(g) for f in (0.05, 0.95)]))
+    v = lean([(kind(r), r["prob"], r["outcome"]) for r in rows])
+    return out, dict(v=v, p=sum(x >= v if v >= 0 else x <= v for x in sims["lean"]) / len(sims["lean"]))
+
+
+def buckets(rows):
+    """[(low, forecasts)] of each fifth of the scale, in whole points: .4 + .2 is above .6, and a 60% was counted twice."""
+    of = lambda r: min(4, int(round(r["prob"] * 100, 6) // 20))
+    return [(20 * n, g) for n in range(5) if (g := [r for r in rows if of(r) == n])]
+
+
 def cmd_add(a):
     rows = read(a.log)
     start_date, start_price = a.start_date, a.start_price
@@ -230,18 +288,20 @@ def cmd_score(a):
         base = sum(r["outcome"] for r in probs) / len(probs)
         ref = sum((base - r["outcome"]) ** 2 for r in probs) / len(probs)
         print(f"Brier (0 = perfecto, 0.25 = decir 50% siempre): {brier:.3f} con n={len(probs)}; referencia de frecuencia base {ref:.3f}")
-        # What the same forecasts would score if every stated probability were exactly right: separates
-        # luck from miscalibration. Independent draws; forecasts written the same week widen the band.
-        rng = random.Random(0)
-        sims = sorted(sum((r["prob"] - (rng.random() < r["prob"])) ** 2 for r in probs) / len(probs) for _ in range(20000))
+        sims = luck(probs)
+        b90 = [sims["brier"][int(f * len(sims["brier"]))] for f in (0.05, 0.95)]
         exp = sum(r["prob"] * (1 - r["prob"]) for r in probs) / len(probs)
-        print(f"Si las probabilidades dadas fueran exactas: Brier esperado {exp:.3f}, rango 90% {sims[1000]:.3f}–{sims[18999]:.3f}; "
-              f"{sum(1 for b in sims if b >= brier) / len(sims):.0%} de las veces saldría {brier:.3f} o peor")
+        print(f"Si las probabilidades dadas fueran exactas: Brier esperado {exp:.3f}, rango 90% {b90[0]:.3f}–{b90[1]:.3f}; "
+              f"{sum(1 for b in sims['brier'] if b >= brier) / len(sims['brier']):.0%} de las veces saldría {brier:.3f} o peor")
         for name, grp in (("dirección (umbral 0)", [r for r in probs if r["threshold"] == 0]),
                           ("magnitud (umbral distinto de 0)", [r for r in probs if r["threshold"] != 0])):
             if grp:
                 print(f"- {name}: Brier {sum((r['prob'] - r['outcome']) ** 2 for r in grp) / len(grp):.3f} con n={len(grp)}; "
                       f"esperado si exactas {sum(r['prob'] * (1 - r['prob']) for r in grp) / len(grp):.3f}")
+        kinds, bias = by_kind(probs, sims)
+        for x in kinds:
+            print(f"- {KINDS[x['k']]} (n={x['n']}): dicho {x['dicho']:.0%}, real {x['real']:.0%}; por azar, de {x['azar'][0]:.0%} a {x['azar'][1]:.0%}")
+        print(f"Sesgo {'optimista' if bias['v'] >= 0 else 'pesimista'} de {abs(bias['v']):.1f} casos: por puro azar pasaría {bias['p']:.0%} de las veces")
         refs = [r for r in probs if r.get("ref") is not None]
         if refs:
             b_own = sum((r["prob"] - r["outcome"]) ** 2 for r in refs) / len(refs)
@@ -249,10 +309,8 @@ def cmd_score(a):
             print(f"Habilidad contra la frecuencia histórica de cada evento (n={len(refs)}): {1 - b_own / b_ref:+.0%} (Brier {b_own:.3f} contra {b_ref:.3f})")
         print("| Probabilidad dada | n | Frecuencia real |")
         print("|---|---|---|")
-        for lo in (0, .2, .4, .6, .8):
-            b = [r for r in probs if lo <= r["prob"] < lo + .2 or (lo == .8 and r["prob"] == 1)]
-            if b:
-                print(f"| {lo:.0%}–{lo + .2:.0%} | {len(b)} | {sum(r['outcome'] for r in b) / len(b):.0%} |")
+        for lo, b in buckets(probs):
+            print(f"| {lo}%–{lo + 20}% | {len(b)} | {sum(r['outcome'] for r in b) / len(b):.0%} |")
     if ranges:
         hit = sum(r["outcome"] for r in ranges) / len(ranges)
         nominal = [r["coverage"] for r in ranges if r.get("coverage")]

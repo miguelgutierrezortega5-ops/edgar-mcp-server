@@ -252,7 +252,10 @@ python3 scripts/forecast_log.py --log calibration/forecasts.jsonl score
   the close; a forecast it leaves waiting gets a third source, never a guess.
 - When a resolved forecast missed, open the answer with it: "Mi estimación anterior (+4% a +9%) falló: resultado −3.9%."
 - Once there are resolved probability forecasts, quote the Brier score (0 = perfect, 0.25 = always saying 50%).
-  - Quote it with its luck band from `score`: what the same forecasts would score if every stated probability were exact.
+  - Quote it with its luck band from `score`: what the same forecasts would score if every stated probability were exact. The band counts
+    that forecasts due in one month move together, so a dozen misses on one date weigh little more than one.
+  - Read the lines by kind (big rises, big falls, ends above, ends below) and the lean. Correct a lean only when luck would give it less
+    than 5% of the time; until then, report it as a number.
   - Split it by direction and magnitude.
   - A Brier target cannot be met by choosing which forecasts to log, adding easy ones nobody asked for, or editing outcomes. That would make the log useless for its one job, detecting bias.
 - In the edgar-mcp-server repo the log lives at `calibration/forecasts.jsonl`. Commit it so it survives the session. Elsewhere, use any writable path.

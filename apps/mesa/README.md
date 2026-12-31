@@ -76,7 +76,7 @@ Rules: the root is readable and writable by the owner only; `data/users/<owner>`
 
 | Document | Written by | Content |
 | --- | --- | --- |
-| `mercado/riesgo`, `pronosticos`, `historial`, `series` | `sync.py` | Volatilities and drifts (and `prueba`, the backtest of the current holdings, and `solas`, that of each symbol by itself), index odds, forecast log and score, one year of closes |
+| `mercado/riesgo`, `pronosticos`, `historial`, `series` | `sync.py` | Volatilities and drifts (and `prueba`, the backtest of the current holdings, and `solas`, that of each symbol by itself), index odds, forecast log and score (`tipos` and `sesgo`: rises and falls apart, with what luck alone would give), one year of closes |
 | `mercado/fuentes` | `sync.py` | `q: {SYMBOL: [[date, close, {source: price}, {source: market price at that source's hour}?], the day before]}`, `historia` (the ten-year comparison), `cetes: [[settlement date, % a year], ...]`, `fallas` |
 | `mercado/dividendos` | `sync.py` | `d: {SYMBOL: [[ex-date, {source: dollars per share}, payment date or null, note?], ...]}`, `sig: {SYMBOL: [estimated ex-date, dollars or null]}`. A session may add the payment date or a `sec` amount from the company's own notice: later runs keep it |
 | `mercado/termometro`, `titulares` | `entorno.mjs` | Gauges with value, percentile, source and date; headlines and SEC filings by symbol |

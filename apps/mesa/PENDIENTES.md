@@ -11,13 +11,18 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 3. **Impuesto de los dividendos.** Retención de cada país y lo que queda neto en pesos, con la regla del SAT y la de cada país.
 4. **Volatilidad de opciones con dos fuentes.** Hoy sale solo de Nasdaq.
 5. **Simulador con 2000–2002.** Hoy empieza en 2008; agregar esa caída para las claves que tienen historia.
-6. **Calibración.** Al calificar los pronósticos del 31 de diciembre y del 7 de enero, revisar si el tramo de 40–60% sigue saliendo más
-   veces de lo dicho.
+6. **Calibración, segunda revisión.** Con los pronósticos que vencen el 7 y el 29 de enero, ver si el sesgo optimista sigue: al 31 de
+   diciembre eran 12 casos de 91, que el azar solo da 17% de las veces. Si baja de 5%, corregir las probabilidades. Y comparar otra vez las
+   subidas y caídas fuertes contra las opciones: en las subidas acertaron más ellas, en las caídas la historia, con muy pocas fechas.
 7. **Costo de operar en México en el simulador.** Hoy resta la comisión. `mercado/sic` ya tiene la separación de cada emisora contra
    Nueva York, que en las que se operan poco pesa más que la comisión.
 
 ## Hecho
 
+- 2026-12-31: **calificación por tipo de pronóstico.** Subidas fuertes, caídas fuertes, termina arriba y termina abajo: cuánto dijimos, cuánto
+  pasó y qué rango da el azar. El tramo de 40–60% que salía de más (75%) quedó en 56% con las 34 calificaciones nuevas: era azar. El rango
+  del azar suponía que cada pronóstico va por su lado; ahora los que vencen el mismo mes se mueven juntos, como desde 2008, y es más
+  ancho. En la bitácora un pronóstico de 60% se contaba en dos tramos.
 - 2026-12-30: **precio en México**, en la ficha de cada emisora y en el simulador: lo que vale Nueva York en pesos y una casilla para
   comparar el precio que muestra GBM. La idea era una alerta cuando la última operación de México se alejara más de 1.5%. Al probarla con
   dos meses de operaciones, 86 de cada 100 avisos eran solo el retraso de 20 minutos, así que no se hizo. Al registrar una operación, la
