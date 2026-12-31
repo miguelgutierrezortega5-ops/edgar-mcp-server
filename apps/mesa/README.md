@@ -114,6 +114,9 @@ Even writing to the database can wait for an approval: on the night of 23 Decemb
 notification to the phone, the alert written in the chat, the `ArtifactData` batch, and then whatever else. When a write comes back as
 not approved after a restart, nothing was saved: send the same batch again.
 
+Leave the tools that manage scheduled tasks out of a run altogether, even to read the list: on 30 December that one call waited eight and a
+half hours for an answer and left the afternoon's work half done, although the project's settings allow it.
+
 **EODHD** (allowed since 23 December 2026, as long as it answers) confirms the same afternoon what the Fed publishes a day later, and
 SK Hynix and Samsung, which have nobody else. One call per symbol to `get_historical_stock_prices` with `start_date` three days ago: `^GSPC` is
 GSPC.INDX, `^VIX` VIX.INDX, `^VIX3M` VIX3M.INDX, `^VXN` VXN.INDX (a day late), `000660.KS` 000660.KO, `005930.KS`
