@@ -5,6 +5,11 @@ fecha. Este archivo es público: aquí no van posiciones, montos ni enlaces priv
 
 ## Por hacer
 
+0. **Precio de fin de semana.** Con la bolsa cerrada, la aplicación se queda con el último cierre aunque haya una noticia grande. Hyperliquid
+   cotiza las 24 horas el Nasdaq 100, el S&P 500, petróleo, oro y muchas acciones, y su API es pública y sin clave. Probado en los 29 fines
+   de semana desde junio de 2026, su error típico contra la apertura del lunes es de 1.5 puntos en el Nasdaq 100 y 0.8 en el S&P 500 con
+   el precio del viernes en la noche, y de 1.2 y 0.7 con el del domingo antes de los futuros. Mostrarlo aparte, con su error y como una
+   sola fuente, sin tocar el valor de la cuenta.
 1. **Cierre fiscal.** Ganancias y pérdidas realizadas del año, y el impuesto estimado, a partir de las operaciones registradas.
 2. **Reportes con dos consensos.** En la ficha de cada emisora: fecha, utilidad esperada según dos fuentes, y movimiento que pagan las
    opciones contra el promedio de sus reportes.
